@@ -244,7 +244,7 @@ export default function RecipeScreenshotsImporter({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-xs font-bold">
-            סריקת צילומי מסך / סטורי למתכון (עד 3 תמונות ברצף — Gemini 2.5 Flash-Lite)
+            סריקת צילומי מסך / סטורי למתכון (עד 3 תמונות ברצף — Gemini 3.5 Flash-Lite)
           </h3>
           <p className={'text-[11px] ' + (darkMode ? 'text-slate-400' : 'text-stone-500')}>
             קורא כל תמונה ישירות ומפריד אוטומטית ל-1. מצרכים, 2. אופן ההכנה, 3. הערות וטיפים
