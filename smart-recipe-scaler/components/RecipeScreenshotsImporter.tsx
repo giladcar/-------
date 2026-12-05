@@ -1,8 +1,6 @@
 'use client';
 
 import React, { useState, useRef } from 'react';
-import { createWorker } from 'tesseract.js';
-import { cleanOcrNoise } from '@/lib/smartRecipeParser';
 
 interface ScreenshotSlot {
   file: File;
@@ -15,7 +13,6 @@ export interface StructuredImageResult {
   notes: string[];
   imageCount: number;
   usedGemini: boolean;
-  rawFallbackText?: string;
 }
 
 interface RecipeScreenshotsImporterProps {
@@ -44,7 +41,7 @@ async function fileToCompressedBase64(file: File): Promise<{ mimeType: string; b
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
         URL.revokeObjectURL(objectUrl);
         const base64Data = dataUrl.split(',')[1] || '';
         resolve({ mimeType: 'image/jpeg', base64Data });
@@ -59,27 +56,6 @@ async function fileToCompressedBase64(file: File): Promise<{ mimeType: string; b
     };
     img.src = objectUrl;
   });
-}
-
-async function fallbackLocalOcr(files: File[], onProgress: (pct: number) => void): Promise<string> {
-  const worker = await createWorker(['heb', 'eng'], 1, {
-    logger: (m: { status?: string; progress?: number }) => {
-      if (m.status === 'recognizing text' && typeof m.progress === 'number') {
-        onProgress(Math.round(m.progress * 100));
-      }
-    },
-  });
-  try {
-    const parts: string[] = [];
-    for (const file of files) {
-      const res = await worker.recognize(file);
-      const cleaned = cleanOcrNoise(res?.data?.text || '');
-      if (cleaned) parts.push(cleaned);
-    }
-    return parts.join('\n\n').trim();
-  } finally {
-    await worker.terminate();
-  }
 }
 
 export default function RecipeScreenshotsImporter({
@@ -199,12 +175,12 @@ export default function RecipeScreenshotsImporter({
 
     setScanning(true);
     setOcrError(null);
-    setProgressPct(25);
-    setProgressText('מנתח את צילומי המסך עם Gemini Flash-Lite...');
+    setProgressPct(30);
+    setProgressText('שולח את התמונות לניתוח מדויק עם Gemini Flash-Lite...');
 
     try {
       const encodedImages = await Promise.all(activeFiles.map(fileToCompressedBase64));
-      setProgressPct(60);
+      setProgressPct(65);
 
       const res = await fetch('/api/structure-recipe', {
         method: 'POST',
@@ -214,43 +190,42 @@ export default function RecipeScreenshotsImporter({
 
       const data = await res.json();
 
-      if (res.ok && Array.isArray(data.ingredients)) {
-        setProgressPct(100);
-        setProgressText('חולץ וסודר בהצלחה מ-' + activeFiles.length + ' תמונות (Gemini Flash-Lite)!');
-        if (onExtractedStructured) {
-          onExtractedStructured({
-            ingredients: data.ingredients || [],
-            steps: data.steps || [],
-            notes: data.notes || [],
-            imageCount: activeFiles.length,
-            usedGemini: true,
-          });
+      if (!res.ok) {
+        if (data?.error === 'MISSING_API_KEY') {
+          setOcrError(
+            'מפתח GEMINI_API_KEY אינו מוגדר בשרת. הגדר אותו ב-.env.local (והפעל מחדש) או ב-Vercel -> Settings -> Environments.'
+          );
         } else {
-          const combined = [
-            'מצרכים:',
-            ...(data.ingredients || []),
-            '',
-            'אופן ההכנה:',
-            ...(data.steps || []),
-            '',
-            ...(data.notes || []).map((n: string) => 'הערה: ' + n),
-          ].join('\n');
-          onExtractedCombinedText(combined, activeFiles.length);
+          setOcrError('שגיאה מ-Gemini: ' + (data?.error || res.statusText));
         }
         return;
       }
 
-      // גיבוי מקומי אם אין מפתח API מוגדר עדיין
-      setProgressText('עובר לגיבוי OCR מקומי...');
-      const localText = await fallbackLocalOcr(activeFiles, setProgressPct);
-      if (!localText) {
-        setOcrError('לא זוהה טקסט ברור בתמונות.');
+      setProgressPct(100);
+      setProgressText('חולץ וחולק ל-3 בהצלחה על ידי Gemini Flash-Lite!');
+
+      if (onExtractedStructured) {
+        onExtractedStructured({
+          ingredients: data.ingredients || [],
+          steps: data.steps || [],
+          notes: data.notes || [],
+          imageCount: activeFiles.length,
+          usedGemini: true,
+        });
       } else {
-        onExtractedCombinedText(localText, activeFiles.length);
-        setProgressText('הסריקה הושלמה (גיבוי מקומי).');
+        const combined = [
+          'מצרכים:',
+          ...(data.ingredients || []),
+          '',
+          'אופן ההכנה:',
+          ...(data.steps || []),
+          '',
+          ...(data.notes || []).map((n: string) => 'הערה: ' + n),
+        ].join('\n');
+        onExtractedCombinedText(combined, activeFiles.length);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'שגיאה בסריקת התמונות';
+      const msg = err instanceof Error ? err.message : 'שגיאת רשת בשליחת התמונות';
       setOcrError('שגיאה: ' + msg);
     } finally {
       setScanning(false);
@@ -269,10 +244,10 @@ export default function RecipeScreenshotsImporter({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-xs font-bold">
-            סריקת צילומי מסך / סטורי למתכון (עד 3 תמונות ברצף — Gemini Flash-Lite)
+            סריקת צילומי מסך / סטורי למתכון (עד 3 תמונות ברצף — Gemini 2.5 Flash-Lite)
           </h3>
           <p className={'text-[11px] ' + (darkMode ? 'text-slate-400' : 'text-stone-500')}>
-            קורא כל תמונה במדויק ומפריד אוטומטית ל-1. מצרכים, 2. אופן ההכנה, 3. הערות וטיפים
+            קורא כל תמונה ישירות ומפריד אוטומטית ל-1. מצרכים, 2. אופן ההכנה, 3. הערות וטיפים
           </p>
         </div>
 
