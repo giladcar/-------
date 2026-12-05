@@ -9,18 +9,50 @@ interface ScreenshotSlot {
   previewUrl: string;
 }
 
+export interface StructuredImageResult {
+  ingredients: string[];
+  steps: string[];
+  notes: string[];
+  imageCount: number;
+  usedGemini: boolean;
+  rawFallbackText?: string;
+}
+
 interface RecipeScreenshotsImporterProps {
   darkMode: boolean;
+  onExtractedStructured?: (result: StructuredImageResult) => void;
   onExtractedCombinedText: (combinedText: string, imageCount: number) => void;
 }
 
 const SLOT_LABELS = ['צילום 1 (התחלה)', 'צילום 2 (המשך)', 'צילום 3 (סוף)'];
 
-function loadHtmlImage(file: File): Promise<{ img: HTMLImageElement; objectUrl: string }> {
+async function fileToCompressedBase64(file: File): Promise<{ mimeType: string; base64Data: string }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const objectUrl = URL.createObjectURL(file);
-    img.onload = () => resolve({ img, objectUrl });
+    img.onload = () => {
+      try {
+        const maxDim = 1600;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('Canvas context unavailable'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        URL.revokeObjectURL(objectUrl);
+        const base64Data = dataUrl.split(',')[1] || '';
+        resolve({ mimeType: 'image/jpeg', base64Data });
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
     img.onerror = (err) => {
       URL.revokeObjectURL(objectUrl);
       reject(err);
@@ -29,185 +61,30 @@ function loadHtmlImage(file: File): Promise<{ img: HTMLImageElement; objectUrl: 
   });
 }
 
-// איתור אוטומטי של כרטיסיית הטקסט הבהירה בתוך תמונת סטורי / צילום מסך כדי לא לסרוק אוכל או גלריה מסביב
-function detectBrightTextCardBox(
-  img: HTMLImageElement
-): { x: number; y: number; w: number; h: number } | null {
-  const probeW = 240;
-  const probeH = Math.max(120, Math.round((img.height / Math.max(1, img.width)) * probeW));
-  const probe = document.createElement('canvas');
-  probe.width = probeW;
-  probe.height = probeH;
-  const pCtx = probe.getContext('2d', { willReadFrequently: true });
-  if (!pCtx) return null;
-
-  pCtx.drawImage(img, 0, 0, probeW, probeH);
-  const { data } = pCtx.getImageData(0, 0, probeW, probeH);
-
-  // דילוג על 5% עליונים (סרגל שעון/סוללה) ו-12% תחתונים (כפתורי ניווט/גלריה)
-  const yStart = Math.floor(probeH * 0.05);
-  const yEnd = Math.floor(probeH * 0.88);
-  const xStart = Math.floor(probeW * 0.06);
-  const xEnd = Math.floor(probeW * 0.94);
-
-  let minX = probeW;
-  let maxX = 0;
-  let minY = probeH;
-  let maxY = 0;
-  let brightCount = 0;
-
-  for (let y = yStart; y < yEnd; y++) {
-    let rowBright = 0;
-    let rowMinX = probeW;
-    let rowMaxX = 0;
-    for (let x = xStart; x < xEnd; x++) {
-      const idx = (y * probeW + x) * 4;
-      const r = data[idx];
-      const g = data[idx + 1];
-      const b = data[idx + 2];
-      // פיקסל לבן/קרם של תיבת טקסט (בהירות גבוהה ורוויה נמוכה)
-      const isWhiteCardPixel = r > 215 && g > 210 && b > 200 && Math.max(r, g, b) - Math.min(r, g, b) < 35;
-      if (isWhiteCardPixel) {
-        rowBright++;
-        if (x < rowMinX) rowMinX = x;
-        if (x > rowMaxX) rowMaxX = x;
+async function fallbackLocalOcr(files: File[], onProgress: (pct: number) => void): Promise<string> {
+  const worker = await createWorker(['heb', 'eng'], 1, {
+    logger: (m: { status?: string; progress?: number }) => {
+      if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+        onProgress(Math.round(m.progress * 100));
       }
+    },
+  });
+  try {
+    const parts: string[] = [];
+    for (const file of files) {
+      const res = await worker.recognize(file);
+      const cleaned = cleanOcrNoise(res?.data?.text || '');
+      if (cleaned) parts.push(cleaned);
     }
-    // שורה שייכת לתיבת טקסט אם לפחות 35% מרוחבה לבן
-    if (rowBright >= (xEnd - xStart) * 0.35) {
-      brightCount += rowBright;
-      if (rowMinX < minX) minX = rowMinX;
-      if (rowMaxX > maxX) maxX = rowMaxX;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
+    return parts.join('\n\n').trim();
+  } finally {
+    await worker.terminate();
   }
-
-  const boxW = maxX - minX;
-  const boxH = maxY - minY;
-  const totalArea = probeW * probeH;
-
-  // אם זוהתה תיבת טקסט מרכזית (בין 12% ל-82% משטח התמונה), נחתוך בדיוק אליה עם שוליים קטנים
-  if (
-    brightCount > totalArea * 0.1 &&
-    boxW > probeW * 0.4 &&
-    boxH > probeH * 0.15 &&
-    boxH < probeH * 0.82
-  ) {
-    const scaleX = img.width / probeW;
-    const scaleY = img.height / probeH;
-    const padX = Math.round(img.width * 0.02);
-    const padY = Math.round(img.height * 0.015);
-
-    const cropX = Math.max(0, Math.floor(minX * scaleX) - padX);
-    const cropY = Math.max(0, Math.floor(minY * scaleY) - padY);
-    const cropW = Math.min(img.width - cropX, Math.ceil(boxW * scaleX) + padX * 2);
-    const cropH = Math.min(img.height - cropY, Math.ceil(boxH * scaleY) + padY * 2);
-
-    return { x: cropX, y: cropY, w: cropW, h: cropH };
-  }
-
-  return null;
-}
-
-function buildCleanOcrCanvas(img: HTMLImageElement, invertPolarity: boolean): HTMLCanvasElement {
-  const cardBox = !invertPolarity ? detectBrightTextCardBox(img) : null;
-
-  const srcX = cardBox ? cardBox.x : 0;
-  const srcY = cardBox ? cardBox.y : 0;
-  const srcW = cardBox ? cardBox.w : img.width;
-  const srcH = cardBox ? cardBox.h : img.height;
-
-  // הגדלה איכותית ל-~2000px רוחב לקריאה מדויקת של אותיות בעברית
-  const targetW = Math.min(2400, Math.max(1600, Math.round(srcW * 2)));
-  const scale = targetW / Math.max(1, srcW);
-
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(srcW * scale);
-  canvas.height = Math.round(srcH * scale);
-
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return canvas;
-
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, canvas.width, canvas.height);
-
-  // חישוב סף Otsu אוטומטי להפרדה נקייה בין טקסט לרקע בלי לאכול אותיות דקות
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const data = imageData.data;
-  const histogram = new Array<number>(256).fill(0);
-  const totalPixels = canvas.width * canvas.height;
-
-  for (let i = 0; i < data.length; i += 4) {
-    let lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
-    if (invertPolarity) lum = 255 - lum;
-    histogram[lum]++;
-  }
-
-  let sum = 0;
-  for (let t = 0; t < 256; t++) sum += t * histogram[t];
-
-  let sumB = 0;
-  let wB = 0;
-  let maxVar = 0;
-  let threshold = 155;
-
-  for (let t = 0; t < 256; t++) {
-    wB += histogram[t];
-    if (wB === 0) continue;
-    const wF = totalPixels - wB;
-    if (wF === 0) break;
-    sumB += t * histogram[t];
-    const mB = sumB / wB;
-    const mF = (sum - sumB) / wF;
-    const betweenVar = wB * wF * (mB - mF) * (mB - mF);
-    if (betweenVar > maxVar) {
-      maxVar = betweenVar;
-      threshold = t;
-    }
-  }
-
-  const lowCut = Math.max(60, threshold - 38);
-  const highCut = Math.min(245, threshold + 28);
-
-  for (let i = 0; i < data.length; i += 4) {
-    let lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-    if (invertPolarity) lum = 255 - lum;
-
-    let val: number;
-    if (lum <= lowCut) {
-      val = 0;
-    } else if (lum >= highCut) {
-      val = 255;
-    } else {
-      val = Math.round(((lum - lowCut) / Math.max(1, highCut - lowCut)) * 255);
-    }
-
-    data[i] = val;
-    data[i + 1] = val;
-    data[i + 2] = val;
-    data[i + 3] = 255;
-  }
-
-  ctx.putImageData(imageData, 0, 0);
-  return canvas;
-}
-
-function scoreHebrewQuality(text: string): number {
-  const cleaned = cleanOcrNoise(text);
-  const hebrewWords = cleaned.match(/[א-ת]{2,}/g) || [];
-  const recipeHits =
-    cleaned.match(
-      /(?:כוס|כוסות|כף|כפות|כפית|כפיות|גרם|קילו|בצל|בצלים|תפוחי|פרגיות|שמן|מלח|פלפל|מים|תנור|לערבב|להוסיף|לטגן|לבשל|לאפות|דקות|שעה|אפשר|לוודא)/g
-    ) || [];
-  return hebrewWords.length * 2 + recipeHits.length * 10;
 }
 
 export default function RecipeScreenshotsImporter({
   darkMode,
+  onExtractedStructured,
   onExtractedCombinedText,
 }: RecipeScreenshotsImporterProps) {
   const [slots, setSlots] = useState<Array<ScreenshotSlot | null>>([null, null, null]);
@@ -311,94 +188,70 @@ export default function RecipeScreenshotsImporter({
   const filledCount = slots.filter(Boolean).length;
 
   const handleScanScreenshots = async () => {
-    const activeEntries = slots
-      .map((slot, idx) => (slot ? { slot, idx } : null))
-      .filter((x): x is { slot: ScreenshotSlot; idx: number } => x !== null);
+    const activeFiles = slots
+      .filter((s): s is ScreenshotSlot => s !== null)
+      .map((s) => s.file);
 
-    if (activeEntries.length === 0) {
+    if (activeFiles.length === 0) {
       setOcrError('יש להעלות לפחות צילום מסך אחד (עד 3 תמונות לאותו מתכון ארוך).');
       return;
     }
 
     setScanning(true);
     setOcrError(null);
-    setProgressPct(8);
-    setProgressText('מכין מנוע זיהוי טקסט חכם בעברית ובאנגלית...');
+    setProgressPct(25);
+    setProgressText('מנתח את צילומי המסך עם Gemini Flash-Lite...');
 
-    let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
     try {
-      worker = await createWorker(['heb', 'eng'], 1, {
-        logger: (m: { status?: string; progress?: number }) => {
-          if (m.status === 'recognizing text' && typeof m.progress === 'number') {
-            setProgressPct(Math.round(m.progress * 100));
-          }
-        },
+      const encodedImages = await Promise.all(activeFiles.map(fileToCompressedBase64));
+      setProgressPct(60);
+
+      const res = await fetch('/api/structure-recipe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ images: encodedImages }),
       });
 
-      await worker.setParameters({
-        preserve_interword_spaces: '1',
-      });
+      const data = await res.json();
 
-      const extractedParts: string[] = [];
-
-      for (let i = 0; i < activeEntries.length; i++) {
-        const entry = activeEntries[i];
-        setProgressPct(10);
-        setProgressText(
-          'סורק ' +
-            SLOT_LABELS[entry.idx] +
-            ' (' +
-            (i + 1) +
-            ' מתוך ' +
-            activeEntries.length +
-            ')...'
-        );
-
-        const { img, objectUrl } = await loadHtmlImage(entry.slot.file);
-        try {
-          const lightCanvas = buildCleanOcrCanvas(img, false);
-          const resLight = await worker.recognize(lightCanvas);
-          const textLight = resLight?.data?.text || '';
-          const scoreLight = scoreHebrewQuality(textLight);
-
-          let bestText = textLight;
-
-          if (scoreLight < 45) {
-            setProgressText('מנסה קריאה הפוכה (מצב כהה) עבור ' + SLOT_LABELS[entry.idx] + '...');
-            const darkCanvas = buildCleanOcrCanvas(img, true);
-            const resDark = await worker.recognize(darkCanvas);
-            const textDark = resDark?.data?.text || '';
-            const scoreDark = scoreHebrewQuality(textDark);
-            if (scoreDark > scoreLight) {
-              bestText = textDark;
-            }
-          }
-
-          const cleaned = cleanOcrNoise(bestText);
-          if (cleaned) extractedParts.push(cleaned);
-        } finally {
-          URL.revokeObjectURL(objectUrl);
+      if (res.ok && Array.isArray(data.ingredients)) {
+        setProgressPct(100);
+        setProgressText('חולץ וסודר בהצלחה מ-' + activeFiles.length + ' תמונות (Gemini Flash-Lite)!');
+        if (onExtractedStructured) {
+          onExtractedStructured({
+            ingredients: data.ingredients || [],
+            steps: data.steps || [],
+            notes: data.notes || [],
+            imageCount: activeFiles.length,
+            usedGemini: true,
+          });
+        } else {
+          const combined = [
+            'מצרכים:',
+            ...(data.ingredients || []),
+            '',
+            'אופן ההכנה:',
+            ...(data.steps || []),
+            '',
+            ...(data.notes || []).map((n: string) => 'הערה: ' + n),
+          ].join('\n');
+          onExtractedCombinedText(combined, activeFiles.length);
         }
+        return;
       }
 
-      await worker.terminate();
-      worker = null;
-
-      const combined = extractedParts.join('\n\n').trim();
-      if (!combined) {
-        setOcrError('לא זוהה טקסט ברור בתמונות. נסה להעלות צילום מסך חד וקרוב יותר לטקסט.');
+      // גיבוי מקומי אם אין מפתח API מוגדר עדיין
+      setProgressText('עובר לגיבוי OCR מקומי...');
+      const localText = await fallbackLocalOcr(activeFiles, setProgressPct);
+      if (!localText) {
+        setOcrError('לא זוהה טקסט ברור בתמונות.');
       } else {
-        onExtractedCombinedText(combined, activeEntries.length);
-        setProgressText('הסריקה הושלמה בהצלחה מ-' + activeEntries.length + ' תמונות!');
+        onExtractedCombinedText(localText, activeFiles.length);
+        setProgressText('הסריקה הושלמה (גיבוי מקומי).');
       }
     } catch (err) {
-      if (worker) {
-        try {
-          await worker.terminate();
-        } catch {}
-      }
       const msg = err instanceof Error ? err.message : 'שגיאה בסריקת התמונות';
-      setOcrError('שגיאה בסריקת התמונות: ' + msg);
+      setOcrError('שגיאה: ' + msg);
     } finally {
       setScanning(false);
     }
@@ -416,10 +269,10 @@ export default function RecipeScreenshotsImporter({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-xs font-bold">
-            סריקת צילומי מסך / סטורי למתכון (עד 3 תמונות ברצף — ללא AI)
+            סריקת צילומי מסך / סטורי למתכון (עד 3 תמונות ברצף — Gemini Flash-Lite)
           </h3>
           <p className={'text-[11px] ' + (darkMode ? 'text-slate-400' : 'text-stone-500')}>
-            מזהה אוטומטית את תיבת המתכון, מחלץ חומרים ושלבים ומפריד הערות/טיפים לתיבה נפרדת
+            קורא כל תמונה במדויק ומפריד אוטומטית ל-1. מצרכים, 2. אופן ההכנה, 3. הערות וטיפים
           </p>
         </div>
 
@@ -540,8 +393,8 @@ export default function RecipeScreenshotsImporter({
           className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-stone-950 text-xs font-bold transition cursor-pointer"
         >
           {scanning
-            ? 'סורק תמונות... (' + progressPct + '%)'
-            : 'חלץ מתכון והערות מ-' + (filledCount || 3) + ' התמונות (OCR)'}
+            ? 'מפענח עם Gemini Flash-Lite... (' + progressPct + '%)'
+            : 'חלץ וחלק ל-3 מ-' + (filledCount || 3) + ' התמונות'}
         </button>
 
         {progressText && !ocrError && (

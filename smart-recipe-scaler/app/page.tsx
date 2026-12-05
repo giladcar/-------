@@ -529,9 +529,34 @@ export default function SmartRecipeScalerPage() {
     );
   };
 
-  const handleExtractFromLongText = () => {
-    const res = parseRecipeAndNotes(longTextInput);
-    applyExtractedData(res.ingredients, res.steps, 'חילוץ מטקסט', res.notes);
+  const structureWithGemini = async (rawText: string, sourceLabel: string) => {
+    setImportStatus('מסדר את המתכון ל-3 חלקים עם Gemini Flash-Lite...');
+    try {
+      const res = await fetch('/api/structure-recipe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rawText }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.ingredients)) {
+        applyExtractedData(
+          data.ingredients || [],
+          data.steps || [],
+          sourceLabel + ' (Gemini Flash-Lite)',
+          data.notes || []
+        );
+        return;
+      }
+    } catch {
+      // מעבר לגיבוי מקומי אם אין חיבור או מפתח API
+    }
+    const fallback = parseRecipeAndNotes(rawText);
+    applyExtractedData(fallback.ingredients, fallback.steps, sourceLabel, fallback.notes);
+  };
+
+  const handleExtractFromLongText = async () => {
+    if (!longTextInput.trim()) return;
+    await structureWithGemini(longTextInput, 'חילוץ מטקסט');
   };
 
   const handleExtractFromUrl = async () => {
@@ -553,7 +578,14 @@ export default function SmartRecipeScalerPage() {
           data.sourceMethod === 'json-ld'
             ? 'חילוץ מובנה (Schema Recipe)'
             : 'חילוץ דטרמיניסטי מ-HTML';
-        applyExtractedData(data.ingredients || [], data.steps || [], methodText);
+        const combinedFromUrl = [
+        'מצרכים:',
+        ...(data.ingredients || []),
+        '',
+        'אופן ההכנה:',
+        ...(data.steps || []),
+      ].join('\n');
+      await structureWithGemini(combinedFromUrl, methodText);
       }
     } catch {
       setImportStatus('שגיאה בחיבור לשרת המקומי.');
@@ -1125,6 +1157,14 @@ export default function SmartRecipeScalerPage() {
 
                     <RecipeScreenshotsImporter
                       darkMode={darkMode}
+                      onExtractedStructured={(res) => {
+                        applyExtractedData(
+                          res.ingredients,
+                          res.steps,
+                          'סריקת ' + res.imageCount + ' תמונות (Gemini Flash-Lite)',
+                          res.notes
+                        );
+                      }}
                       onExtractedCombinedText={(combinedText, imageCount) => {
                         setLongTextInput(combinedText);
                         const res = parseRecipeAndNotes(combinedText);
