@@ -578,14 +578,31 @@ export default function SmartRecipeScalerPage() {
           data.sourceMethod === 'json-ld'
             ? 'חילוץ מובנה (Schema Recipe)'
             : 'חילוץ דטרמיניסטי מ-HTML';
+        // אם הקישור כבר הגיע מובנה מ-Schema.org / WPRM, נשתמש בו ישירות בלי לבזבז מכסת API
+      if (
+        (data.sourceMethod === 'json-ld' || data.sourceMethod === 'microdata-wprm') &&
+        Array.isArray(data.ingredients) &&
+        data.ingredients.length >= 2 &&
+        Array.isArray(data.steps) &&
+        data.steps.length >= 1
+      ) {
+        const localUrlNotes = parseRecipeAndNotes((data.steps || []).join('\n'));
+        applyExtractedData(
+          data.ingredients,
+          localUrlNotes.steps.length > 0 ? localUrlNotes.steps : data.steps,
+          methodText,
+          localUrlNotes.notes
+        );
+      } else {
         const combinedFromUrl = [
-        'מצרכים:',
-        ...(data.ingredients || []),
-        '',
-        'אופן ההכנה:',
-        ...(data.steps || []),
-      ].join('\n');
-      await structureWithGemini(combinedFromUrl, methodText);
+          'מצרכים:',
+          ...(data.ingredients || []),
+          '',
+          'אופן ההכנה:',
+          ...(data.steps || []),
+        ].join('\n');
+        await structureWithGemini(combinedFromUrl, methodText);
+      }
       }
     } catch {
       setImportStatus('שגיאה בחיבור לשרת המקומי.');

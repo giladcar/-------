@@ -1,5 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+const DAILY_MAX_REQUESTS = 50;
+let currentDayKey = '';
+let dailyRequestCount = 0;
+
+function checkAndIncrementQuota(): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== currentDayKey) {
+    currentDayKey = today;
+    dailyRequestCount = 0;
+  }
+  if (dailyRequestCount >= DAILY_MAX_REQUESTS) {
+    return false;
+  }
+  dailyRequestCount += 1;
+  return true;
+}
+
 const SYSTEM_PROMPT = [
   'אתה מנוע פירוק וסידור מתכונים מדויק.',
   'קבל את טקסט המתכון (או צילומי המסך של המתכון) וחלק אותו ל-3 חלקים בלבד:',
@@ -28,6 +45,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: 'MISSING_API_KEY', fallbackNeeded: true },
         { status: 503 }
+      );
+    }
+
+    if (!checkAndIncrementQuota()) {
+      return NextResponse.json(
+        { error: 'הגעת למגבלת 50 הסריקות היומית שהוגדרה להגנה על המפתח.', fallbackNeeded: true },
+        { status: 429 }
       );
     }
 
@@ -156,7 +180,7 @@ export async function POST(req: NextRequest) {
       ingredients: cleanList(parsed.ingredients),
       steps: cleanList(parsed.steps),
       notes: cleanList(parsed.notes),
-      sourceMethod: 'gemini-flash-lite',
+      sourceMethod: 'gemini-3.5-flash-lite',
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'שגיאה בעיבוד המתכון עם Gemini';
