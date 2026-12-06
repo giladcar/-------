@@ -14,6 +14,7 @@ interface CloudSyncManagerProps {
   darkMode: boolean;
 }
 
+const DEFAULT_CLOUD_SYNC_KEY = 'gilad-recipes-auto-sync';
 const SYNC_KEY_STORAGE = 'smart_recipe_cloud_sync_key';
 const LAST_TS_STORAGE = 'smart_recipe_cloud_last_ts';
 const META_KEYS = new Set([
@@ -25,8 +26,8 @@ const META_KEYS = new Set([
 export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
   const [configured, setConfigured] = useState<boolean>(() => isSupabaseConfigured());
   const [checkingConfig, setCheckingConfig] = useState<boolean>(true);
-  const [activeSyncKey, setActiveSyncKey] = useState<string>('');
-  const [inputKey, setInputKey] = useState<string>('');
+  const [activeSyncKey, setActiveSyncKey] = useState<string>(DEFAULT_CLOUD_SYNC_KEY);
+  const [inputKey, setInputKey] = useState<string>(DEFAULT_CLOUD_SYNC_KEY);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [statusNote, setStatusNote] = useState<string>('');
@@ -35,6 +36,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
   const isApplyingRemoteRef = useRef<boolean>(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAppliedTsRef = useRef<string>('');
+  const didInitialAutoSyncRef = useRef<boolean>(false);
 
   const ensureConfig = useCallback(async (): Promise<boolean> => {
     const resolved = await resolveSupabaseConfig();
@@ -92,6 +94,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       const ok = await ensureConfig();
       if (!ok || !keyToUse) return;
       try {
+        setSyncStatus((prev) => (prev === 'idle' ? 'syncing' : prev));
         const remote = await pullCloudState(keyToUse);
         const deviceId = getOrCreateDeviceId();
 
@@ -101,7 +104,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
           window.localStorage.setItem(LAST_TS_STORAGE, saved.updated_at);
           lastAppliedTsRef.current = saved.updated_at;
           setSyncStatus('synced');
-          setStatusNote('חובר לענן בהצלחה! הנתונים הועלו.');
+          setStatusNote('המרחב האוטומטי חובר לענן והנתונים הועלו.');
           return;
         }
 
@@ -159,16 +162,22 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
   );
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const savedKey = window.localStorage.getItem(SYNC_KEY_STORAGE) || '';
+    if (typeof window === 'undefined' || didInitialAutoSyncRef.current) return;
+    didInitialAutoSyncRef.current = true;
+
+    const savedKey = (window.localStorage.getItem(SYNC_KEY_STORAGE) || DEFAULT_CLOUD_SYNC_KEY).trim();
+    const resolvedKey = savedKey || DEFAULT_CLOUD_SYNC_KEY;
+    window.localStorage.setItem(SYNC_KEY_STORAGE, resolvedKey);
+
     const savedTs = window.localStorage.getItem(LAST_TS_STORAGE) || '';
     lastAppliedTsRef.current = savedTs;
 
+    setActiveSyncKey(resolvedKey);
+    setInputKey(resolvedKey);
+
     ensureConfig().then((ok) => {
-      if (ok && savedKey) {
-        setActiveSyncKey(savedKey);
-        setInputKey(savedKey);
-        syncDownFromCloud(savedKey, false);
+      if (ok) {
+        syncDownFromCloud(resolvedKey, true);
       }
     });
   }, [ensureConfig, syncDownFromCloud]);
@@ -195,7 +204,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
     const intervalId = setInterval(() => {
       syncDownFromCloud(activeSyncKey, false);
-    }, 6000);
+    }, 5000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -228,32 +237,25 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
   const handleConnectKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = inputKey.trim().toLowerCase();
-    if (clean.length < 3) {
-      setStatusNote('יש להזין מזהה סנכרון באורך 3 תווים לפחות (באנגלית או מספרים).');
-      return;
-    }
+    const clean = inputKey.trim().toLowerCase() || DEFAULT_CLOUD_SYNC_KEY;
     window.localStorage.setItem(SYNC_KEY_STORAGE, clean);
     window.localStorage.removeItem(LAST_TS_STORAGE);
     lastAppliedTsRef.current = '';
     setActiveSyncKey(clean);
     setSyncStatus('syncing');
-    setStatusNote('מתחבר ומסנכרן נתונים...');
+    setStatusNote('מסנכרן נתונים מול הענן...');
     await syncDownFromCloud(clean, true);
   };
 
-  const handleDisconnect = () => {
-    window.localStorage.removeItem(SYNC_KEY_STORAGE);
+  const handleResetToDefault = async () => {
+    window.localStorage.setItem(SYNC_KEY_STORAGE, DEFAULT_CLOUD_SYNC_KEY);
     window.localStorage.removeItem(LAST_TS_STORAGE);
     lastAppliedTsRef.current = '';
-    setActiveSyncKey('');
-    setSyncStatus('idle');
-    setStatusNote('הסנכרון לענן נותק במכשיר זה.');
-  };
-
-  const handleGenerateRandomCode = () => {
-    const code = 'kitchen-' + Math.random().toString(36).slice(2, 7);
-    setInputKey(code);
+    setInputKey(DEFAULT_CLOUD_SYNC_KEY);
+    setActiveSyncKey(DEFAULT_CLOUD_SYNC_KEY);
+    setSyncStatus('syncing');
+    setStatusNote('מחזיר לחיבור אוטומטי לכל המכשירים...');
+    await syncDownFromCloud(DEFAULT_CLOUD_SYNC_KEY, true);
   };
 
   return (
@@ -267,23 +269,19 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         }}
         className={
           'px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-2 ' +
-          (activeSyncKey
-            ? darkMode
-              ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-300 hover:bg-emerald-900/50'
-              : 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100'
+          (syncStatus === 'error'
+            ? 'bg-red-950/40 border-red-500/50 text-red-300'
             : darkMode
-            ? 'bg-slate-800 border-slate-700 text-amber-300 hover:bg-slate-700'
-            : 'bg-white border-stone-300 text-stone-800 hover:bg-stone-100')
+            ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-300 hover:bg-emerald-900/50'
+            : 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100')
         }
       >
         <span>
-          {activeSyncKey
-            ? syncStatus === 'syncing'
-              ? '☁️ מסנכרן כעת...'
-              : syncStatus === 'error'
-              ? '⚠️ שגיאת סנכרון ענן'
-              : '☁️ מסונכרן לענן (' + activeSyncKey + ')'
-            : '☁️ חבר סנכרון ענן בין מכשירים'}
+          {syncStatus === 'syncing'
+            ? '☁️ מסנכרן אוטומטית...'
+            : syncStatus === 'error'
+            ? '⚠️ שגיאת סנכרון ענן'
+            : '☁️ סנכרון ענן אוטומטי פעיל (' + activeSyncKey + ')'}
         </span>
       </button>
 
@@ -303,9 +301,9 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
           >
             <div className="flex items-center justify-between border-b pb-3 border-slate-700/30">
               <div>
-                <h3 className="font-bold text-base">☁️ סנכרון אוטומטי בענן (Supabase)</h3>
+                <h3 className="font-bold text-base">☁️ סנכרון ענן אוטומטי בין כל המכשירים</h3>
                 <p className={'text-xs ' + (darkMode ? 'text-slate-400' : 'text-stone-500')}>
-                  הזן את אותו מזהה סנכרון במחשב ובטלפון לסנכרון חי
+                  כל מכשיר שפותח את האתר מתחבר אוטומטית לאותו מרחב בענן
                 </p>
               </div>
               <button
@@ -325,20 +323,20 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
               <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-500 text-xs space-y-1">
                 <div className="font-bold">חסרים משתני סביבה של Supabase:</div>
                 <div>
-                  הגדר ב-<code>.env.local</code> וב-Vercel את המשתנים <code>SUPABASE_URL</code> ו-<code>SUPABASE_KEY</code> (או <code>NEXT_PUBLIC_SUPABASE_URL</code> ו-<code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>) ובצע Redeploy.
+                  הגדר ב-<code>.env.local</code> וב-Vercel את המשתנים <code>SUPABASE_URL</code> ו-<code>SUPABASE_KEY</code> ובצע Redeploy.
                 </div>
               </div>
             ) : (
               <form onSubmit={handleConnectKey} className="space-y-3">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold">מזהה סנכרון אישי (Sync Key):</label>
+                    <label className="text-xs font-bold">מרחב סנכרון פעיל:</label>
                     <button
                       type="button"
-                      onClick={handleGenerateRandomCode}
+                      onClick={handleResetToDefault}
                       className="text-xs text-sky-500 hover:underline font-semibold cursor-pointer"
                     >
-                      צור קוד אקראי
+                      אפס לברירת מחדל אוטומטית
                     </button>
                   </div>
                   <input
@@ -346,7 +344,6 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
                     dir="ltr"
                     value={inputKey}
                     onChange={(e) => setInputKey(e.target.value)}
-                    placeholder="לדוגמה: gilad-kitchen"
                     className={
                       'w-full px-3 py-2 rounded-xl border text-sm font-mono focus:outline-none ' +
                       (darkMode
@@ -356,24 +353,12 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
                   />
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="submit"
-                    className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
-                  >
-                    {activeSyncKey ? '🔄 עדכן / סנכרן עכשיו' : '✅ חבר וסנכרן מכשיר זה'}
-                  </button>
-
-                  {activeSyncKey && (
-                    <button
-                      type="button"
-                      onClick={handleDisconnect}
-                      className="px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-500 text-xs font-bold cursor-pointer"
-                    >
-                      נתק
-                    </button>
-                  )}
-                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  🔄 סנכרן עכשיו
+                </button>
               </form>
             )}
 
@@ -389,10 +374,6 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
                 {statusNote}
               </div>
             )}
-
-            <div className={'text-[11px] leading-relaxed ' + (darkMode ? 'text-slate-400' : 'text-stone-500')}>
-              <strong>איך זה עובד?</strong> במכשיר הראשון שבו כבר שמורים מתכונים, הזן מזהה חדש ולחץ חבר — המתכונים יועלו לענן. במכשיר השני הזן את <strong>אותו מזהה בדיוק</strong> וכל המתכונים ירדו אוטומטית.
-            </div>
           </div>
         </div>
       )}
