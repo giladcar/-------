@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
+  resolveSupabaseConfig,
   isSupabaseConfigured,
   getOrCreateDeviceId,
   collectSyncableEntries,
@@ -22,7 +23,8 @@ const META_KEYS = new Set([
 ]);
 
 export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
-  const configured = isSupabaseConfigured();
+  const [configured, setConfigured] = useState<boolean>(() => isSupabaseConfigured());
+  const [checkingConfig, setCheckingConfig] = useState<boolean>(true);
   const [activeSyncKey, setActiveSyncKey] = useState<string>('');
   const [inputKey, setInputKey] = useState<string>('');
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -33,6 +35,14 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
   const isApplyingRemoteRef = useRef<boolean>(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAppliedTsRef = useRef<string>('');
+
+  const ensureConfig = useCallback(async (): Promise<boolean> => {
+    const resolved = await resolveSupabaseConfig();
+    const ok = Boolean(resolved.url && resolved.anonKey);
+    setConfigured(ok);
+    setCheckingConfig(false);
+    return ok;
+  }, []);
 
   const applyRemoteEntriesSafely = useCallback((remotePayload: Record<string, string>, remoteTs: string) => {
     if (typeof window === 'undefined') return;
@@ -49,14 +59,12 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       const remoteKeys = Object.keys(remotePayload || {});
       const remoteKeySet = new Set(remoteKeys);
 
-      // מחיקת מפתחות שנמחקו במכשיר השני
       for (const oldKey of existingKeys) {
         if (!remoteKeySet.has(oldKey)) {
           window.localStorage.removeItem(oldKey);
         }
       }
 
-      // עדכון או הוספת מפתחות מהענן
       for (const newKey of remoteKeys) {
         const val = remotePayload[newKey];
         if (typeof val === 'string') {
@@ -70,7 +78,6 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       isApplyingRemoteRef.current = false;
     }
 
-    // אם המשתמש כרגע מקליד בשדה טקסט, נמתין לסיום ההקלדה לפני רענון התצוגה
     const activeTag = document.activeElement?.tagName;
     if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
       setPendingReload(true);
@@ -82,13 +89,13 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
   const syncDownFromCloud = useCallback(
     async (keyToUse: string, isInitialConnect = false) => {
-      if (!configured || !keyToUse) return;
+      const ok = await ensureConfig();
+      if (!ok || !keyToUse) return;
       try {
         const remote = await pullCloudState(keyToUse);
         const deviceId = getOrCreateDeviceId();
 
         if (!remote) {
-          // מרחב חדש בענן — נעלה אליו את הנתונים המקומיים הקיימים
           const localEntries = collectSyncableEntries();
           const saved = await pushCloudState(keyToUse, localEntries, deviceId);
           window.localStorage.setItem(LAST_TS_STORAGE, saved.updated_at);
@@ -122,16 +129,18 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         setStatusNote(err instanceof Error ? err.message : 'שגיאת סנכרון מול הענן');
       }
     },
-    [configured, applyRemoteEntriesSafely]
+    [ensureConfig, applyRemoteEntriesSafely]
   );
 
   const scheduleUploadToCloud = useCallback(
     (keyToUse: string) => {
-      if (!configured || !keyToUse || isApplyingRemoteRef.current) return;
+      if (!keyToUse || isApplyingRemoteRef.current) return;
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
 
       setSyncStatus('syncing');
       debounceTimerRef.current = setTimeout(async () => {
+        const ok = await ensureConfig();
+        if (!ok) return;
         try {
           const entries = collectSyncableEntries();
           const deviceId = getOrCreateDeviceId();
@@ -146,23 +155,24 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         }
       }, 650);
     },
-    [configured]
+    [ensureConfig]
   );
 
-  // טעינת מזהה סנכרון שמור בעליית האתר
   useEffect(() => {
-    if (typeof window === 'undefined' || !configured) return;
+    if (typeof window === 'undefined') return;
     const savedKey = window.localStorage.getItem(SYNC_KEY_STORAGE) || '';
     const savedTs = window.localStorage.getItem(LAST_TS_STORAGE) || '';
     lastAppliedTsRef.current = savedTs;
-    if (savedKey) {
-      setActiveSyncKey(savedKey);
-      setInputKey(savedKey);
-      syncDownFromCloud(savedKey, false);
-    }
-  }, [configured, syncDownFromCloud]);
 
-  // האזנה אוטומטית לכל שינוי ב-localStorage (הוספה/מחיקה של מתכון או רשימת קניות)
+    ensureConfig().then((ok) => {
+      if (ok && savedKey) {
+        setActiveSyncKey(savedKey);
+        setInputKey(savedKey);
+        syncDownFromCloud(savedKey, false);
+      }
+    });
+  }, [ensureConfig, syncDownFromCloud]);
+
   useEffect(() => {
     if (typeof window === 'undefined' || !configured || !activeSyncKey) return;
 
@@ -183,7 +193,6 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       }
     };
 
-    // בדיקת עדכונים מהענן כל 6 שניות ובמעבר חזרה ללשונית
     const intervalId = setInterval(() => {
       syncDownFromCloud(activeSyncKey, false);
     }, 6000);
@@ -203,7 +212,6 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
     };
   }, [configured, activeSyncKey, scheduleUploadToCloud, syncDownFromCloud]);
 
-  // החלת רענון מושהה ברגע שהמשתמש יוצא משדה הקלט
   useEffect(() => {
     if (!pendingReload) return;
     const onFocusOut = () => {
@@ -255,6 +263,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         onClick={() => {
           setStatusNote('');
           setIsModalOpen(true);
+          ensureConfig();
         }}
         className={
           'px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-2 ' +
@@ -308,11 +317,15 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
               </button>
             </div>
 
-            {!configured ? (
+            {checkingConfig && !configured ? (
+              <div className="p-3 rounded-xl text-xs font-semibold opacity-75">
+                בודק הגדרות חיבור ל-Supabase מול השרת...
+              </div>
+            ) : !configured ? (
               <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-500 text-xs space-y-1">
                 <div className="font-bold">חסרים משתני סביבה של Supabase:</div>
                 <div>
-                  הגדר את <code>NEXT_PUBLIC_SUPABASE_URL</code> ו-<code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> בקובץ <code>.env.local</code> וב-Vercel.
+                  הגדר ב-<code>.env.local</code> וב-Vercel את המשתנים <code>SUPABASE_URL</code> ו-<code>SUPABASE_KEY</code> (או <code>NEXT_PUBLIC_SUPABASE_URL</code> ו-<code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>) ובצע Redeploy.
                 </div>
               </div>
             ) : (

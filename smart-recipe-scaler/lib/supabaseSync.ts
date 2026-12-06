@@ -14,13 +14,14 @@ const META_KEYS = new Set([
 let runtimeConfigCache: { url: string; anonKey: string } | null = null;
 
 export async function resolveSupabaseConfig(): Promise<{ url: string; anonKey: string }> {
+  if (runtimeConfigCache && runtimeConfigCache.url && runtimeConfigCache.anonKey) {
+    return runtimeConfigCache;
+  }
+
   const envUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
   const envKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
   if (envUrl && envKey) {
-    return { url: envUrl.replace(/\/+$/, ''), anonKey: envKey };
-  }
-
-  if (runtimeConfigCache && runtimeConfigCache.url && runtimeConfigCache.anonKey) {
+    runtimeConfigCache = { url: envUrl.replace(/\/+$/, ''), anonKey: envKey };
     return runtimeConfigCache;
   }
 
@@ -45,7 +46,7 @@ export async function resolveSupabaseConfig(): Promise<{ url: string; anonKey: s
 export function isSupabaseConfigured(): boolean {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
   const key = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
-  return Boolean((url && key) || runtimeConfigCache);
+  return Boolean((url && key) || (runtimeConfigCache && runtimeConfigCache.url && runtimeConfigCache.anonKey));
 }
 
 export function getOrCreateDeviceId(): string {
