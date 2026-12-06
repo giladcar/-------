@@ -1,5 +1,6 @@
 'use client';
 
+import SyncBackupBar from '@/components/SyncBackupBar';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   parseAndScaleLine,
@@ -1883,6 +1884,8 @@ export default function SmartRecipeScalerPage() {
         }
         onClearAllRecipes={() => setGroceryRecipes([])}
       />
+
+      <SyncBackupBar darkMode={darkMode} />
 </main>
   );
 }
