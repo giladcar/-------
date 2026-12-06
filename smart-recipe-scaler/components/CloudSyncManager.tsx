@@ -45,7 +45,6 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [statusNote, setStatusNote] = useState<string>('');
-  const [hasRemoteUpdateNotice, setHasRemoteUpdateNotice] = useState<boolean>(false);
 
   const isApplyingRemoteRef = useRef<boolean>(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -61,7 +60,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
     return ok;
   }, []);
 
-  const applyRemoteEntriesSilently = useCallback((remotePayload: Record<string, string>, remoteTs: string) => {
+  const applyRemoteEntriesLive = useCallback((remotePayload: Record<string, string>, remoteTs: string) => {
     if (typeof window === 'undefined') return;
     isApplyingRemoteRef.current = true;
     try {
@@ -76,10 +75,12 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
       const remoteKeys = Object.keys(cleanRemote);
       const remoteKeySet = new Set(remoteKeys);
+      const changedKeys: string[] = [];
 
       for (const oldKey of existingKeys) {
         if (!remoteKeySet.has(oldKey)) {
           window.localStorage.removeItem(oldKey);
+          changedKeys.push(oldKey);
         }
       }
 
@@ -87,6 +88,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         const val = cleanRemote[newKey];
         if (window.localStorage.getItem(newKey) !== val) {
           window.localStorage.setItem(newKey, val);
+          changedKeys.push(newKey);
         }
       }
 
@@ -96,12 +98,23 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       }
       lastPushedSnapshotRef.current = JSON.stringify(cleanRemote);
 
-      window.dispatchEvent(
-        new CustomEvent('smart-recipe-cloud-updated', {
-          detail: { payload: cleanRemote, updatedAt: remoteTs },
-        })
-      );
-      setHasRemoteUpdateNotice(true);
+      if (changedKeys.length > 0) {
+        window.dispatchEvent(
+          new CustomEvent('smart-recipe-cloud-updated', {
+            detail: { payload: cleanRemote, updatedAt: remoteTs, changedKeys },
+          })
+        );
+        window.dispatchEvent(new Event('local-storage'));
+        for (const k of changedKeys) {
+          window.dispatchEvent(
+            new StorageEvent('storage', {
+              key: k,
+              newValue: cleanRemote[k] ?? null,
+              storageArea: window.localStorage,
+            })
+          );
+        }
+      }
     } finally {
       isApplyingRemoteRef.current = false;
     }
@@ -147,7 +160,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         const localTime = localTs ? Date.parse(localTs) : 0;
 
         if (remoteSnapshot !== localSnapshot && (isInitialConnect || (!Number.isNaN(remoteTime) && remoteTime > localTime))) {
-          applyRemoteEntriesSilently(remoteClean, remote.updated_at || '');
+          applyRemoteEntriesLive(remoteClean, remote.updated_at || '');
         } else if (remote.updated_at) {
           window.localStorage.setItem(LAST_TS_STORAGE, remote.updated_at);
           lastAppliedTsRef.current = remote.updated_at;
@@ -159,7 +172,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         setStatusNote(err instanceof Error ? err.message : 'שגיאת סנכרון מול הענן');
       }
     },
-    [ensureConfig, applyRemoteEntriesSilently]
+    [ensureConfig, applyRemoteEntriesLive]
   );
 
   const scheduleUploadToCloud = useCallback(
@@ -191,7 +204,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
           setSyncStatus('error');
           setStatusNote(err instanceof Error ? err.message : 'שגיאה בשמירה לענן');
         }
-      }, 900);
+      }, 700);
     },
     [ensureConfig]
   );
@@ -240,7 +253,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
     const intervalId = setInterval(() => {
       syncDownFromCloud(activeSyncKey, false);
-    }, 10000);
+    }, 4000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -282,19 +295,6 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
   return (
     <div dir="rtl" className="max-w-6xl mx-auto px-4 pt-3 pb-1 flex flex-wrap items-center justify-end gap-2">
-      {hasRemoteUpdateNotice && (
-        <button
-          type="button"
-          onClick={() => {
-            setHasRemoteUpdateNotice(false);
-            window.location.reload();
-          }}
-          className="px-3 py-1.5 rounded-xl text-xs font-bold border border-sky-500/50 bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 transition cursor-pointer"
-        >
-          🔄 יש עדכון חדש מהענן — לחץ לרענון ידני
-        </button>
-      )}
-
       <button
         type="button"
         onClick={() => {
@@ -313,10 +313,10 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       >
         <span>
           {syncStatus === 'syncing'
-            ? '☁️ מסנכרן אוטומטית...'
+            ? '🔄 סנכרון וגיבוי בין מכשירים...'
             : syncStatus === 'error'
             ? '⚠️ שגיאת סנכרון ענן'
-            : '☁️ סנכרון ענן אוטומטי פעיל (' + activeSyncKey + ')'}
+            : '🔄 סנכרון וגיבוי בין מכשירים'}
         </span>
       </button>
 
@@ -336,9 +336,9 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
           >
             <div className="flex items-center justify-between border-b pb-3 border-slate-700/30">
               <div>
-                <h3 className="font-bold text-base">☁️ סנכרון ענן אוטומטי בין כל המכשירים</h3>
+                <h3 className="font-bold text-base">🔄 סנכרון וגיבוי בין מכשירים</h3>
                 <p className={'text-xs ' + (darkMode ? 'text-slate-400' : 'text-stone-500')}>
-                  הסנכרון פועל ברקע ללא רענון כפוי של הדף
+                  העדכונים עוברים אוטומטית בין המכשירים ללא רענון דף
                 </p>
               </div>
               <button

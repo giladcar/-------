@@ -850,7 +850,7 @@ export default function SmartRecipeScalerPage() {
           <div>
             <h1 className="text-2xl md:text-3xl font-bold">ממיר מתכונים חכם</h1>
             <p className={mutedTextClass + ' text-sm mt-1'}>
-              חילוץ מקישור או בלוג, התאמת מנות, המרה לגרמים, טיימרים וספר מתכונים — ללא AI
+              חילוץ מקישור או בלוג, התאמת מנות, המרה לגרמים, טיימרים וספר מתכונים
             </p>
           </div>
 
@@ -1203,7 +1203,7 @@ export default function SmartRecipeScalerPage() {
             {!cookingMode && (
               <section className={'p-6 rounded-2xl shadow-sm border space-y-4 ' + surfaceClass}>
                 <div className="flex items-center justify-between">
-                  <h2 className="font-bold text-lg">חילוץ מתכון מקישור (URL) או טקסט בלוג ללא AI</h2>
+                  <h2 className="font-bold text-lg">חילוץ מתכון מקישור (URL) או טקסט בלוג </h2>
                   <button
                     type="button"
                     onClick={() => setImporterOpen(!importerOpen)}
