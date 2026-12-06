@@ -11,10 +11,41 @@ const META_KEYS = new Set([
   'smart_recipe_cloud_last_ts',
 ]);
 
+let runtimeConfigCache: { url: string; anonKey: string } | null = null;
+
+export async function resolveSupabaseConfig(): Promise<{ url: string; anonKey: string }> {
+  const envUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+  const envKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
+  if (envUrl && envKey) {
+    return { url: envUrl.replace(/\/+$/, ''), anonKey: envKey };
+  }
+
+  if (runtimeConfigCache && runtimeConfigCache.url && runtimeConfigCache.anonKey) {
+    return runtimeConfigCache;
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const res = await fetch('/api/supabase-config', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as { configured?: boolean; url?: string; anonKey?: string };
+        const cleanUrl = (data.url || '').trim().replace(/\/+$/, '');
+        const cleanKey = (data.anonKey || '').trim();
+        if (cleanUrl && cleanKey) {
+          runtimeConfigCache = { url: cleanUrl, anonKey: cleanKey };
+          return runtimeConfigCache;
+        }
+      }
+    } catch {}
+  }
+
+  return { url: '', anonKey: '' };
+}
+
 export function isSupabaseConfigured(): boolean {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
   const key = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
-  return Boolean(url && key);
+  return Boolean((url && key) || runtimeConfigCache);
 }
 
 export function getOrCreateDeviceId(): string {
@@ -54,8 +85,7 @@ function getHeaders(anonKey: string, extra?: Record<string, string>): Record<str
 }
 
 export async function pullCloudState(syncKey: string): Promise<CloudSyncRecord | null> {
-  const baseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/$/, '');
-  const anonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
+  const { url: baseUrl, anonKey } = await resolveSupabaseConfig();
   if (!baseUrl || !anonKey || !syncKey.trim()) return null;
 
   const endpoint =
@@ -85,8 +115,7 @@ export async function pushCloudState(
   entries: Record<string, string>,
   deviceId: string
 ): Promise<CloudSyncRecord> {
-  const baseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/$/, '');
-  const anonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
+  const { url: baseUrl, anonKey } = await resolveSupabaseConfig();
   if (!baseUrl || !anonKey) {
     throw new Error('משתני הסביבה של Supabase אינם מוגדרים.');
   }
