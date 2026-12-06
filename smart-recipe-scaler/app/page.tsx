@@ -1,5 +1,6 @@
 'use client';
 
+import CloudSyncManager from '@/components/CloudSyncManager';
 import SyncBackupBar from '@/components/SyncBackupBar';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
@@ -1886,6 +1887,8 @@ export default function SmartRecipeScalerPage() {
       />
 
       <SyncBackupBar darkMode={darkMode} />
+
+      <CloudSyncManager darkMode={darkMode} />
 </main>
   );
 }
