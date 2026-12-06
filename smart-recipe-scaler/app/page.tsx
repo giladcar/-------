@@ -19,7 +19,10 @@ import {
 } from '@/lib/recipeBook';
 import RecipeBookVault from '@/components/RecipeBookVault';
 import RecipeScreenshotsImporter from '@/components/RecipeScreenshotsImporter';
-import { parseRecipeAndNotes } from '@/lib/smartRecipeParser';
+import { parseRecipeAndNotes, extractEquipmentFromText } from '@/lib/smartRecipeParser';
+import { SavedGroceryRecipe } from '@/lib/groceryAndPrep';
+import PrepChecklistCard from '@/components/PrepChecklistCard';
+import SmartGroceryDrawer from '@/components/SmartGroceryDrawer';
 import { ConversionUnit, convertIngredientLine } from '@/lib/unitConverter';
 import { GlobalUnitBar, IngredientUnitSelect } from '@/components/UnitConversionControls';
 
@@ -149,6 +152,11 @@ export default function SmartRecipeScalerPage() {
   const [rawIngredients, setRawIngredients] = useState<string>(SAMPLE_RECIPE);
   const [rawSteps, setRawSteps] = useState<string>(SAMPLE_STEPS);
   const [rawNotes, setRawNotes] = useState<string>('');
+  const [groceryRecipes, setGroceryRecipes] = useState<SavedGroceryRecipe[]>([]);
+  const [isGroceryOpen, setIsGroceryOpen] = useState<boolean>(false);
+  const [groceryAddedBanner, setGroceryAddedBanner] = useState<string | null>(null);
+  const [rawEquipment, setRawEquipment] = useState<string>('');
+  const [checkedEquipment, setCheckedEquipment] = useState<Record<number, boolean>>({});
   const [originalServings, setOriginalServings] = useState<number>(4);
   const [targetServings, setTargetServings] = useState<number>(6);
   const [dietMode, setDietMode] = useState<DietMode>('none');
@@ -502,6 +510,13 @@ export default function SmartRecipeScalerPage() {
       });
   }, [rawSteps, tempUnit]);
 
+  const parsedEquipment = useMemo(() => {
+    return rawEquipment
+      .split('\n')
+      .map((e) => e.trim())
+      .filter(Boolean);
+  }, [rawEquipment]);
+
   const parsedNotes = useMemo(() => {
     return rawNotes
       .split('\n')
@@ -513,7 +528,8 @@ export default function SmartRecipeScalerPage() {
     ingredients: string[],
     steps: string[],
     label: string,
-    notes: string[] = []
+    notes: string[] = [],
+    equipment: string[] = []
   ) => {
     if (ingredients.length > 0) {
       setRawIngredients(ingredients.join('\n'));
@@ -542,8 +558,9 @@ export default function SmartRecipeScalerPage() {
         applyExtractedData(
           data.ingredients || [],
           data.steps || [],
-          sourceLabel + ' (Gemini Flash-Lite)',
-          data.notes || []
+          sourceLabel + ' (Gemini 3.5 Flash-Lite)',
+          data.notes || [],
+          data.equipment || []
         );
         return;
       }
@@ -551,7 +568,7 @@ export default function SmartRecipeScalerPage() {
       // מעבר לגיבוי מקומי אם אין חיבור או מפתח API
     }
     const fallback = parseRecipeAndNotes(rawText);
-    applyExtractedData(fallback.ingredients, fallback.steps, sourceLabel, fallback.notes);
+    applyExtractedData(fallback.ingredients, fallback.steps, sourceLabel, fallback.notes, fallback.equipment);
   };
 
   const handleExtractFromLongText = async () => {
@@ -587,11 +604,13 @@ export default function SmartRecipeScalerPage() {
         data.steps.length >= 1
       ) {
         const localUrlNotes = parseRecipeAndNotes((data.steps || []).join('\n'));
+        const localUrlEquip = extractEquipmentFromText((data.steps || []).join('\n'));
         applyExtractedData(
           data.ingredients,
           localUrlNotes.steps.length > 0 ? localUrlNotes.steps : data.steps,
           methodText,
-          localUrlNotes.notes
+          localUrlNotes.notes,
+          localUrlEquip
         );
       } else {
         const combinedFromUrl = [
@@ -735,15 +754,55 @@ export default function SmartRecipeScalerPage() {
     setCheckedItems((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('smart_recipe_grocery_list_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setGroceryRecipes(parsed);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('smart_recipe_grocery_list_v1', JSON.stringify(groceryRecipes));
+    } catch {}
+  }, [groceryRecipes]);
+
+  const handleAddCurrentToGroceryList = () => {
+    if (parsedIngredients.length === 0) return;
+    const defaultName = 'מתכון #' + (groceryRecipes.length + 1);
+    const chosenTitle =
+      typeof window !== 'undefined'
+        ? window.prompt('שם למתכון ברשימת הקניות (לדוגמה: פרגיות לשישי):', defaultName)
+        : defaultName;
+    if (chosenTitle === null) return;
+
+    const cleanTitle = chosenTitle.trim() || defaultName;
+    const newEntry: SavedGroceryRecipe = {
+      id: 'gr-' + Date.now(),
+      title: cleanTitle,
+      servings: targetServings,
+      ingredients: parsedIngredients.map((item) => item.displayText),
+      addedAt: Date.now(),
+    };
+    setGroceryRecipes((prev) => [...prev, newEntry]);
+    setGroceryAddedBanner('✓ "' + cleanTitle + '" נוסף לרשימת הקניות המאוחדת!');
+    setTimeout(() => setGroceryAddedBanner(null), 3000);
+  };
+
   const buildShareMessage = () => {
     const ingLines = convertedIngredients.map((item) => '• ' + item.convertedText).join('\n');
     const stepLines = stepsWithTimers.map((s) => s.stepNumber + '. ' + s.displayText).join('\n');
+    const equipLines = parsedEquipment.map((e) => '🍳 ' + e).join('\n');
     return (
       '🍽️ *מתכון מותאם (' +
       targetServings +
       ' מנות)*\n\n' +
       '*מצרכים:*\n' +
       ingLines +
+      (equipLines ? '\n\n*כלים וציוד להכנה:*\n' + equipLines : '') +
       (stepLines ? '\n\n*שלבי הכנה:*\n' + stepLines : '')
     );
   };
@@ -1178,8 +1237,9 @@ export default function SmartRecipeScalerPage() {
                         applyExtractedData(
                           res.ingredients,
                           res.steps,
-                          'סריקת ' + res.imageCount + ' תמונות (Gemini Flash-Lite)',
-                          res.notes
+                          'סריקת ' + res.imageCount + ' תמונות (Gemini 3.5 Flash-Lite)',
+                          res.notes,
+                          res.equipment || []
                         );
                       }}
                       onExtractedCombinedText={(combinedText, imageCount) => {
@@ -1446,6 +1506,19 @@ export default function SmartRecipeScalerPage() {
                   </div>
 
                   <div>
+                    <h2 className="font-bold text-lg mb-2">
+                      כלים וציוד (תבנית, קערה, סיר...)
+                    </h2>
+                    <textarea
+                      rows={2}
+                      value={rawEquipment}
+                      onChange={(e) => setRawEquipment(e.target.value)}
+                      placeholder="לדוגמה: סיר רחב ושטוח, קערת ערבוב, תבנית אפייה..."
+                      className={'w-full p-3 border rounded-xl text-sm focus:outline-none ' + inputClass}
+                    />
+                  </div>
+
+                  <div>
                     <h2 className="font-bold text-lg mb-2">2. שלבי הכנה</h2>
                     <textarea
                       rows={5}
@@ -1485,6 +1558,25 @@ export default function SmartRecipeScalerPage() {
                       >
                         שתף ב-WhatsApp
                       </button>
+                    <button
+                      type="button"
+                      onClick={handleAddCurrentToGroceryList}
+                      className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold transition cursor-pointer"
+                    >
+                      🛒 הוסף לרשימת קניות
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsGroceryOpen(true)}
+                      className={
+                        'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ' +
+                        (darkMode
+                          ? 'bg-slate-800 border-amber-500/50 text-amber-300 hover:bg-slate-700'
+                          : 'bg-amber-50 border-amber-300 text-amber-950 hover:bg-amber-100')
+                      }
+                    >
+                      📋 רשימת קניות ({groceryRecipes.length})
+                    </button>
                       <button
                         type="button"
                         onClick={handleCopyRecipe}
@@ -1576,7 +1668,58 @@ export default function SmartRecipeScalerPage() {
                       (darkMode ? 'border-slate-800' : 'border-stone-200')
                     }
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    {parsedEquipment.length > 0 && (
+                  <div
+                    className={
+                      'p-4 rounded-xl border space-y-2.5 ' +
+                      (darkMode
+                        ? 'bg-orange-950/25 border-orange-500/40 text-orange-100'
+                        : 'bg-orange-50/80 border-orange-200 text-orange-950')
+                    }
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-bold text-sm flex items-center gap-1.5">
+                        <span>🍳 כלים וציוד להביא בהתחלה</span>
+                      </h3>
+                      <span className="text-[11px] opacity-75">
+                        {parsedEquipment.filter((_, idx) => checkedEquipment[idx]).length}/{parsedEquipment.length} מוכנים
+                      </span>
+                    </div>
+                    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {parsedEquipment.map((tool, idx) => {
+                        const isReady = Boolean(checkedEquipment[idx]);
+                        return (
+                          <li
+                            key={'equip-' + idx}
+                            onClick={() =>
+                              setCheckedEquipment((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                            }
+                            className={
+                              'flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer transition select-none ' +
+                              (isReady
+                                ? darkMode
+                                  ? 'bg-slate-900/40 text-slate-400 line-through'
+                                  : 'bg-white/50 text-stone-400 line-through'
+                                : darkMode
+                                ? 'bg-slate-900/80 hover:bg-slate-900'
+                                : 'bg-white hover:bg-orange-100/60')
+                            }
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isReady}
+                              onChange={() => {}}
+                              className="accent-orange-500 cursor-pointer"
+                            />
+                            <span>{tool}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <h2 className="font-bold text-lg">שלבי הכנה וטיימרים</h2>
                       <div className="flex items-center gap-2 text-xs">
                         <label className="flex items-center gap-1.5 cursor-pointer">
@@ -1729,6 +1872,17 @@ export default function SmartRecipeScalerPage() {
           </>
         )}
       </div>
-    </main>
+    
+      <SmartGroceryDrawer
+        isOpen={isGroceryOpen}
+        onClose={() => setIsGroceryOpen(false)}
+        darkMode={darkMode}
+        recipes={groceryRecipes}
+        onRemoveRecipe={(id) =>
+          setGroceryRecipes((prev) => prev.filter((item) => item.id !== id))
+        }
+        onClearAllRecipes={() => setGroceryRecipes([])}
+      />
+</main>
   );
 }

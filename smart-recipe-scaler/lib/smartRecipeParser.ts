@@ -2,6 +2,7 @@ import { extractRecipeFromText } from './recipeEngine';
 
 export interface SmartParsedRecipe {
   ingredients: string[];
+  equipment: string[];
   steps: string[];
   notes: string[];
 }
@@ -193,6 +194,53 @@ function extractIngredientsFromProse(sentences: string[]): string[] {
   return found;
 }
 
+
+export function extractEquipmentFromText(text: string): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+
+  const patterns: Array<{ regex: RegExp; fallbackLabel?: string }> = [
+    { regex: /\b(סיר\s+(?:רחב\s+ושטוח|רחב|גדול|בינוני|קטן|לחץ|סוטאז'|סוטאז))\b/g },
+    { regex: /\bסיר\b/g, fallbackLabel: 'סיר' },
+    { regex: /\b(מחבת\s+(?:רחבה|גדולה|פסים|נון-סטיק|עמוקה))\b/g },
+    { regex: /\bמחבת\b/g, fallbackLabel: 'מחבת' },
+    { regex: /\b(תבנית\s+(?:אפייה|אינגליש\s+קייק|עגולה|מלבנית|מרובעת|תנור|שקעים|קפיצית)(?:\s+\d+)?)/g },
+    { regex: /\bתבנית\b/g, fallbackLabel: 'תבנית אפייה' },
+    { regex: /\b(קערת\s+(?:ערבוב|מיקסר|הגשה))\b/g },
+    { regex: /\bקערה\b/g, fallbackLabel: 'קערה' },
+    { regex: /\bנייר\s+אפייה\b/g, fallbackLabel: 'נייר אפייה' },
+    { regex: /\bרדיד\s+אלומיניום\b/g, fallbackLabel: 'רדיד אלומיניום' },
+    { regex: /\bניילון\s+נצמד\b/g, fallbackLabel: 'ניילון נצמד' },
+    { regex: /\bמטרפה\b/g, fallbackLabel: 'מטרפה' },
+    { regex: /\bלקקן\b/g, fallbackLabel: 'לקקן' },
+    { regex: /\bמערוך\b/g, fallbackLabel: 'מערוך' },
+    { regex: /\bפומפייה\b/g, fallbackLabel: 'פומפייה' },
+    { regex: /\bמסננת\b/g, fallbackLabel: 'מסננת' },
+    { regex: /\bקרש\s+חיתוך\b/g, fallbackLabel: 'קרש חיתוך' },
+    { regex: /\bמיקסר\b/g, fallbackLabel: 'מיקסר' },
+    { regex: /\bבלנדר(?:\s+מוט)?\b/g },
+    { regex: /\bמעבד\s+מזון\b/g, fallbackLabel: 'מעבד מזון' },
+  ];
+
+  for (const p of patterns) {
+    let m: RegExpExecArray | null;
+    p.regex.lastIndex = 0;
+    while ((m = p.regex.exec(text)) !== null) {
+      const label = (p.fallbackLabel || m[1] || m[0]).trim();
+      if (!seen.has(label)) {
+        // אם כבר קיים "סיר רחב ושטוח", לא נוסיף גם "סיר" כללי
+        const hasMoreSpecific = Array.from(seen).some((existing) => existing.startsWith(label + ' '));
+        if (!hasMoreSpecific) {
+          seen.add(label);
+          found.push(label);
+        }
+      }
+    }
+  }
+
+  return found;
+}
+
 export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   const cleaned = cleanOcrNoise(rawInput);
   const rawLines = cleaned
@@ -236,8 +284,11 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
       .filter((s) => s.length >= 4);
   }
 
+  const equipment = extractEquipmentFromText(recipeSentences.join('\n'));
+
   return {
     ingredients,
+    equipment,
     steps,
     notes,
   };

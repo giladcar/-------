@@ -9,6 +9,7 @@ interface ScreenshotSlot {
 
 export interface StructuredImageResult {
   ingredients: string[];
+  equipment?: string[];
   steps: string[];
   notes: string[];
   imageCount: number;
@@ -207,6 +208,7 @@ export default function RecipeScreenshotsImporter({
       if (onExtractedStructured) {
         onExtractedStructured({
           ingredients: data.ingredients || [],
+          equipment: data.equipment || [],
           steps: data.steps || [],
           notes: data.notes || [],
           imageCount: activeFiles.length,
