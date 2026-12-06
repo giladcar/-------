@@ -23,6 +23,20 @@ const META_KEYS = new Set([
   LAST_TS_STORAGE,
 ]);
 
+function normalizeEntries(raw: Record<string, string> | null | undefined): Record<string, string> {
+  const normalized: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object') return normalized;
+  const sortedKeys = Object.keys(raw).sort();
+  for (const k of sortedKeys) {
+    if (!k || META_KEYS.has(k) || k.startsWith('__next') || k.startsWith('ally-')) continue;
+    const v = raw[k];
+    if (typeof v === 'string' && v.trim() !== '') {
+      normalized[k] = v;
+    }
+  }
+  return normalized;
+}
+
 export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
   const [configured, setConfigured] = useState<boolean>(() => isSupabaseConfigured());
   const [checkingConfig, setCheckingConfig] = useState<boolean>(true);
@@ -31,11 +45,12 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [statusNote, setStatusNote] = useState<string>('');
-  const [pendingReload, setPendingReload] = useState<boolean>(false);
+  const [hasRemoteUpdateNotice, setHasRemoteUpdateNotice] = useState<boolean>(false);
 
   const isApplyingRemoteRef = useRef<boolean>(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAppliedTsRef = useRef<string>('');
+  const lastPushedSnapshotRef = useRef<string>('');
   const didInitialAutoSyncRef = useRef<boolean>(false);
 
   const ensureConfig = useCallback(async (): Promise<boolean> => {
@@ -46,10 +61,11 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
     return ok;
   }, []);
 
-  const applyRemoteEntriesSafely = useCallback((remotePayload: Record<string, string>, remoteTs: string) => {
+  const applyRemoteEntriesSilently = useCallback((remotePayload: Record<string, string>, remoteTs: string) => {
     if (typeof window === 'undefined') return;
     isApplyingRemoteRef.current = true;
     try {
+      const cleanRemote = normalizeEntries(remotePayload);
       const existingKeys: string[] = [];
       for (let i = 0; i < window.localStorage.length; i++) {
         const k = window.localStorage.key(i);
@@ -58,7 +74,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         }
       }
 
-      const remoteKeys = Object.keys(remotePayload || {});
+      const remoteKeys = Object.keys(cleanRemote);
       const remoteKeySet = new Set(remoteKeys);
 
       for (const oldKey of existingKeys) {
@@ -68,24 +84,26 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       }
 
       for (const newKey of remoteKeys) {
-        const val = remotePayload[newKey];
-        if (typeof val === 'string') {
+        const val = cleanRemote[newKey];
+        if (window.localStorage.getItem(newKey) !== val) {
           window.localStorage.setItem(newKey, val);
         }
       }
 
-      window.localStorage.setItem(LAST_TS_STORAGE, remoteTs);
-      lastAppliedTsRef.current = remoteTs;
+      if (remoteTs) {
+        window.localStorage.setItem(LAST_TS_STORAGE, remoteTs);
+        lastAppliedTsRef.current = remoteTs;
+      }
+      lastPushedSnapshotRef.current = JSON.stringify(cleanRemote);
+
+      window.dispatchEvent(
+        new CustomEvent('smart-recipe-cloud-updated', {
+          detail: { payload: cleanRemote, updatedAt: remoteTs },
+        })
+      );
+      setHasRemoteUpdateNotice(true);
     } finally {
       isApplyingRemoteRef.current = false;
-    }
-
-    const activeTag = document.activeElement?.tagName;
-    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
-      setPendingReload(true);
-      setStatusNote('☁️ התקבל עדכון ממכשיר אחר — יוחל מיד בסיום ההקלדה');
-    } else {
-      window.location.reload();
     }
   }, []);
 
@@ -94,17 +112,33 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       const ok = await ensureConfig();
       if (!ok || !keyToUse) return;
       try {
-        setSyncStatus((prev) => (prev === 'idle' ? 'syncing' : prev));
         const remote = await pullCloudState(keyToUse);
         const deviceId = getOrCreateDeviceId();
+        const localClean = normalizeEntries(collectSyncableEntries());
+        const localSnapshot = JSON.stringify(localClean);
 
         if (!remote) {
-          const localEntries = collectSyncableEntries();
-          const saved = await pushCloudState(keyToUse, localEntries, deviceId);
-          window.localStorage.setItem(LAST_TS_STORAGE, saved.updated_at);
-          lastAppliedTsRef.current = saved.updated_at;
+          if (localSnapshot !== lastPushedSnapshotRef.current) {
+            const saved = await pushCloudState(keyToUse, localClean, deviceId);
+            lastPushedSnapshotRef.current = localSnapshot;
+            if (saved.updated_at) {
+              window.localStorage.setItem(LAST_TS_STORAGE, saved.updated_at);
+              lastAppliedTsRef.current = saved.updated_at;
+            }
+          }
           setSyncStatus('synced');
-          setStatusNote('המרחב האוטומטי חובר לענן והנתונים הועלו.');
+          return;
+        }
+
+        const remoteClean = normalizeEntries(remote.payload);
+        const remoteSnapshot = JSON.stringify(remoteClean);
+
+        if (remote.updated_by === deviceId && remoteSnapshot === localSnapshot) {
+          if (remote.updated_at) {
+            window.localStorage.setItem(LAST_TS_STORAGE, remote.updated_at);
+            lastAppliedTsRef.current = remote.updated_at;
+          }
+          setSyncStatus('synced');
           return;
         }
 
@@ -112,18 +146,11 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         const remoteTime = Date.parse(remote.updated_at || '');
         const localTime = localTs ? Date.parse(localTs) : 0;
 
-        if (isInitialConnect || (!Number.isNaN(remoteTime) && remoteTime > localTime)) {
-          const currentLocalSnapshot = JSON.stringify(collectSyncableEntries());
-          const remoteSnapshot = JSON.stringify(remote.payload || {});
-
+        if (remoteSnapshot !== localSnapshot && (isInitialConnect || (!Number.isNaN(remoteTime) && remoteTime > localTime))) {
+          applyRemoteEntriesSilently(remoteClean, remote.updated_at || '');
+        } else if (remote.updated_at) {
           window.localStorage.setItem(LAST_TS_STORAGE, remote.updated_at);
           lastAppliedTsRef.current = remote.updated_at;
-          setSyncStatus('synced');
-
-          if (currentLocalSnapshot !== remoteSnapshot) {
-            applyRemoteEntriesSafely(remote.payload || {}, remote.updated_at);
-            return;
-          }
         }
 
         setSyncStatus('synced');
@@ -132,7 +159,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         setStatusNote(err instanceof Error ? err.message : 'שגיאת סנכרון מול הענן');
       }
     },
-    [ensureConfig, applyRemoteEntriesSafely]
+    [ensureConfig, applyRemoteEntriesSilently]
   );
 
   const scheduleUploadToCloud = useCallback(
@@ -145,18 +172,26 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         const ok = await ensureConfig();
         if (!ok) return;
         try {
-          const entries = collectSyncableEntries();
+          const entries = normalizeEntries(collectSyncableEntries());
+          const snapshot = JSON.stringify(entries);
+          if (snapshot === lastPushedSnapshotRef.current) {
+            setSyncStatus('synced');
+            return;
+          }
           const deviceId = getOrCreateDeviceId();
           const saved = await pushCloudState(keyToUse, entries, deviceId);
-          window.localStorage.setItem(LAST_TS_STORAGE, saved.updated_at);
-          lastAppliedTsRef.current = saved.updated_at;
+          lastPushedSnapshotRef.current = snapshot;
+          if (saved.updated_at) {
+            window.localStorage.setItem(LAST_TS_STORAGE, saved.updated_at);
+            lastAppliedTsRef.current = saved.updated_at;
+          }
           setSyncStatus('synced');
           setStatusNote('');
         } catch (err) {
           setSyncStatus('error');
           setStatusNote(err instanceof Error ? err.message : 'שגיאה בשמירה לענן');
         }
-      }, 650);
+      }, 900);
     },
     [ensureConfig]
   );
@@ -171,6 +206,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
     const savedTs = window.localStorage.getItem(LAST_TS_STORAGE) || '';
     lastAppliedTsRef.current = savedTs;
+    lastPushedSnapshotRef.current = JSON.stringify(normalizeEntries(collectSyncableEntries()));
 
     setActiveSyncKey(resolvedKey);
     setInputKey(resolvedKey);
@@ -204,7 +240,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
     const intervalId = setInterval(() => {
       syncDownFromCloud(activeSyncKey, false);
-    }, 5000);
+    }, 10000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -220,20 +256,6 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [configured, activeSyncKey, scheduleUploadToCloud, syncDownFromCloud]);
-
-  useEffect(() => {
-    if (!pendingReload) return;
-    const onFocusOut = () => {
-      setTimeout(() => {
-        const tag = document.activeElement?.tagName;
-        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
-          window.location.reload();
-        }
-      }, 150);
-    };
-    window.addEventListener('focusout', onFocusOut);
-    return () => window.removeEventListener('focusout', onFocusOut);
-  }, [pendingReload]);
 
   const handleConnectKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -260,6 +282,19 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
   return (
     <div dir="rtl" className="max-w-6xl mx-auto px-4 pt-3 pb-1 flex flex-wrap items-center justify-end gap-2">
+      {hasRemoteUpdateNotice && (
+        <button
+          type="button"
+          onClick={() => {
+            setHasRemoteUpdateNotice(false);
+            window.location.reload();
+          }}
+          className="px-3 py-1.5 rounded-xl text-xs font-bold border border-sky-500/50 bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 transition cursor-pointer"
+        >
+          🔄 יש עדכון חדש מהענן — לחץ לרענון ידני
+        </button>
+      )}
+
       <button
         type="button"
         onClick={() => {
@@ -303,7 +338,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
               <div>
                 <h3 className="font-bold text-base">☁️ סנכרון ענן אוטומטי בין כל המכשירים</h3>
                 <p className={'text-xs ' + (darkMode ? 'text-slate-400' : 'text-stone-500')}>
-                  כל מכשיר שפותח את האתר מתחבר אוטומטית לאותו מרחב בענן
+                  הסנכרון פועל ברקע ללא רענון כפוי של הדף
                 </p>
               </div>
               <button
