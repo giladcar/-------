@@ -30,7 +30,7 @@ function normalizeEntries(raw: Record<string, string> | null | undefined): Recor
   for (const k of sortedKeys) {
     if (!k || META_KEYS.has(k) || k.startsWith('__next') || k.startsWith('ally-')) continue;
     const v = raw[k];
-    if (typeof v === 'string' && v.trim() !== '') {
+    if (typeof v === 'string') {
       normalized[k] = v;
     }
   }
@@ -145,25 +145,23 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
         const remoteClean = normalizeEntries(remote.payload);
         const remoteSnapshot = JSON.stringify(remoteClean);
+        const remoteTs = remote.updated_at || '';
+        const knownTs = lastAppliedTsRef.current || window.localStorage.getItem(LAST_TS_STORAGE) || '';
 
         if (remote.updated_by === deviceId && remoteSnapshot === localSnapshot) {
-          if (remote.updated_at) {
-            window.localStorage.setItem(LAST_TS_STORAGE, remote.updated_at);
-            lastAppliedTsRef.current = remote.updated_at;
+          if (remoteTs) {
+            window.localStorage.setItem(LAST_TS_STORAGE, remoteTs);
+            lastAppliedTsRef.current = remoteTs;
           }
           setSyncStatus('synced');
           return;
         }
 
-        const localTs = lastAppliedTsRef.current || window.localStorage.getItem(LAST_TS_STORAGE) || '';
-        const remoteTime = Date.parse(remote.updated_at || '');
-        const localTime = localTs ? Date.parse(localTs) : 0;
-
-        if (remoteSnapshot !== localSnapshot && (isInitialConnect || (!Number.isNaN(remoteTime) && remoteTime > localTime))) {
-          applyRemoteEntriesLive(remoteClean, remote.updated_at || '');
-        } else if (remote.updated_at) {
-          window.localStorage.setItem(LAST_TS_STORAGE, remote.updated_at);
-          lastAppliedTsRef.current = remote.updated_at;
+        if (remoteSnapshot !== localSnapshot && (isInitialConnect || remoteTs !== knownTs)) {
+          applyRemoteEntriesLive(remoteClean, remoteTs);
+        } else if (remoteTs) {
+          window.localStorage.setItem(LAST_TS_STORAGE, remoteTs);
+          lastAppliedTsRef.current = remoteTs;
         }
 
         setSyncStatus('synced');
@@ -204,7 +202,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
           setSyncStatus('error');
           setStatusNote(err instanceof Error ? err.message : 'שגיאה בשמירה לענן');
         }
-      }, 700);
+      }, 450);
     },
     [ensureConfig]
   );
@@ -253,7 +251,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
     const intervalId = setInterval(() => {
       syncDownFromCloud(activeSyncKey, false);
-    }, 4000);
+    }, 3500);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -313,7 +311,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       >
         <span>
           {syncStatus === 'syncing'
-            ? '🔄 סנכרון וגיבוי בין מכשירים...'
+            ? '🔄 מסנכרן שינויים...'
             : syncStatus === 'error'
             ? '⚠️ שגיאת סנכרון ענן'
             : '🔄 סנכרון וגיבוי בין מכשירים'}
@@ -338,7 +336,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
               <div>
                 <h3 className="font-bold text-base">🔄 סנכרון וגיבוי בין מכשירים</h3>
                 <p className={'text-xs ' + (darkMode ? 'text-slate-400' : 'text-stone-500')}>
-                  העדכונים עוברים אוטומטית בין המכשירים ללא רענון דף
+                  העדכונים עוברים בזמן אמת בין המכשירים ללא רענון דף
                 </p>
               </div>
               <button

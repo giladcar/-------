@@ -757,6 +757,7 @@ export default function SmartRecipeScalerPage() {
   };
 
   useEffect(() => {
+    const __syncFromCloudStorage = () => {
     try {
       const raw = localStorage.getItem('smart_recipe_grocery_list_v1');
       if (raw) {
@@ -764,6 +765,11 @@ export default function SmartRecipeScalerPage() {
         if (Array.isArray(parsed)) setGroceryRecipes(parsed);
       }
     } catch {}
+  
+    };
+    __syncFromCloudStorage();
+    window.addEventListener('smart-recipe-cloud-updated', __syncFromCloudStorage);
+    return () => window.removeEventListener('smart-recipe-cloud-updated', __syncFromCloudStorage);
   }, []);
 
   useEffect(() => {
