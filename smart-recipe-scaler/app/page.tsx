@@ -32,6 +32,8 @@ import { SavedGroceryRecipe } from '@/lib/groceryAndPrep';
 
 const GROCERY_STORAGE_KEY = 'smart_recipe_grocery_recipes_v1';
 
+type DeviceType = 'mobile' | 'tablet' | 'desktop';
+
 interface ConfirmDialogState {
   title: string;
   message: string;
@@ -66,6 +68,11 @@ export default function Home() {
   const [darkMode, setDarkMode] = useState(false);
   const [cookingMode, setCookingMode] = useState(false);
 
+  // זיהוי אוטומטי של סוג המכשיר (טלפון / טאבלט / מחשב) + כיוון מסך
+  const [deviceType, setDeviceType] = useState<DeviceType>('desktop');
+  const [isLandscape, setIsLandscape] = useState<boolean>(true);
+  const [mobilePane, setMobilePane] = useState<'both' | 'editor' | 'result'>('both');
+
   // חלון אישור מרכזי לפעולות חשובות
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
@@ -80,9 +87,10 @@ export default function Home() {
   const [rawPasteText, setRawPasteText] = useState('');
   const [extractFeedback, setExtractFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // מצב התחלתי ריק לחלוטין
+  // מצב התחלתי ריק לחלוטין + מעקב אחר שמירה למניעת סגירה בשוגג
   const [recipeName, setRecipeName] = useState('');
   const [unifiedRecipeText, setUnifiedRecipeText] = useState('');
+  const [lastSavedSignature, setLastSavedSignature] = useState('||');
 
   // סימון שורות וכלים
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
@@ -128,7 +136,65 @@ export default function Home() {
 
   const [groceryRecipes, setGroceryRecipes] = useState<SavedGroceryRecipe[]>([]);
 
-  // סנכרון מחלקת dark על אלמנט ה-HTML למניעת התנגשות עם מצב כהה של Windows
+  // 1. זיהוי אוטומטי של סוג המכשיר (טלפון / טאבלט / מחשב) והתאמת הפריסה
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const detectDevice = () => {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      const hasTouch =
+        (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) ||
+        window.matchMedia('(pointer: coarse)').matches;
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      const isIpadOrTabletUa = /iPad|Tablet|PlayBook|Silk/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua));
+
+      let detected: DeviceType = 'desktop';
+      if (width < 640) {
+        detected = 'mobile';
+      } else if (width <= 1080 && (hasTouch || isIpadOrTabletUa)) {
+        detected = 'tablet';
+      } else if (width < 1024) {
+        detected = 'tablet';
+      } else {
+        detected = 'desktop';
+      }
+
+      setDeviceType(detected);
+      setIsLandscape(width >= height);
+    };
+
+    detectDevice();
+    window.addEventListener('resize', detectDevice);
+    window.addEventListener('orientationchange', detectDevice);
+    return () => {
+      window.removeEventListener('resize', detectDevice);
+      window.removeEventListener('orientationchange', detectDevice);
+    };
+  }, []);
+
+  // 2. חישוב האם יש מתכון שלא נשמר או טיימר פעיל + התראת דפדפן לפני סגירת הטאב
+  const currentSignature = recipeName.trim() + '||' + unifiedRecipeText.trim();
+  const hasUnsavedRecipe = unifiedRecipeText.trim().length > 0 && currentSignature !== lastSavedSignature;
+  const hasRunningTimer = activeTimers.some((t) => t.isRunning && t.remainingSeconds > 0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!hasUnsavedRecipe && !hasRunningTimer) return;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+      return '';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [hasUnsavedRecipe, hasRunningTimer]);
+
+  // סנכרון מחלקת dark על אלמנט ה-HTML
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.classList.toggle('dark', darkMode);
@@ -295,6 +361,11 @@ export default function Home() {
 
     if (detectedTitle && detectedTitle.trim()) {
       setRecipeName(cleanDetectedRecipeTitle(detectedTitle));
+    }
+
+    // בטלפון עבור אוטומטית לתצוגת המתכון המוכן לאחר חילוץ מוצלח
+    if (deviceType === 'mobile') {
+      setMobilePane('result');
     }
 
     setExtractFeedback({
@@ -644,6 +715,7 @@ export default function Home() {
       onConfirm: () => {
         setRecipeName('');
         setUnifiedRecipeText('');
+        setLastSavedSignature('||');
         setCheckedItems({});
         setCheckedEquipment({});
         setLineUnits({});
@@ -713,6 +785,7 @@ export default function Home() {
     const nextList = [newItem, ...savedRecipes];
     setSavedRecipes(nextList);
     persistSavedRecipes(nextList);
+    setLastSavedSignature(finalName + '||' + unifiedRecipeText.trim());
     setExtractFeedback({ type: 'success', message: 'המתכון "' + finalName + '" נשמר בהצלחה בספרייה!' });
     return true;
   };
@@ -742,6 +815,7 @@ export default function Home() {
       steps: item.rawSteps.split('\n').filter(Boolean),
     });
     setUnifiedRecipeText(loadedUnified);
+    setLastSavedSignature(item.title.trim() + '||' + loadedUnified.trim());
     setOriginalServings(item.originalServings || 4);
     setTargetServings(item.targetServings || 4);
     const ratio =
@@ -757,13 +831,16 @@ export default function Home() {
     setSaveValidationError(null);
     setMissingSaveFields({});
     setTopPanel('none');
+    if (deviceType === 'mobile') {
+      setMobilePane('result');
+    }
   };
 
   const handleLoadRecipeFromVault = (item: SavedRecipeItem) => {
-    if (unifiedRecipeText.trim().length > 15) {
+    if (hasUnsavedRecipe) {
       askConfirm({
         title: 'טעינת מתכון מהספר',
-        message: 'העורך מכיל כרגע מתכון אחר. להחליף אותו ב-"' + item.title + '"?',
+        message: 'העורך מכיל כרגע מתכון שלא נשמר. להחליף אותו ב-"' + item.title + '"?',
         confirmLabel: 'כן, טען מתכון',
         onConfirm: () => loadRecipeItemNow(item),
       });
@@ -798,7 +875,6 @@ export default function Home() {
     return Array.from(new Set([...base, ...fromSaved]));
   }, [mainCategory, savedRecipes]);
 
-  // מחלקות עיצוב בעלות ניגודיות גבוהה מפורשת (ללא התנגשות עם מצב כהה של מערכת ההפעלה)
   const cardClass = darkMode
     ? 'bg-slate-900 border-slate-800 text-slate-100 shadow-xl shadow-black/30'
     : 'bg-white border-stone-200/90 text-stone-900 shadow-sm';
@@ -825,51 +901,98 @@ export default function Home() {
   const hasUnitOverrides = Object.values(lineUnits).some((u) => u !== 'original');
   const hasRecipeContent = parsedIngredients.length > 0 || processedSteps.length > 0;
 
+  // התאמת רשתות אוטומטית לפי סוג המכשיר
+  const controlsGridClass =
+    deviceType === 'mobile'
+      ? 'grid-cols-1'
+      : deviceType === 'tablet'
+      ? 'grid-cols-2'
+      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
+
+  const workspaceGridClass = cookingMode
+    ? 'grid-cols-1'
+    : deviceType === 'desktop' || (deviceType === 'tablet' && isLandscape)
+    ? 'grid-cols-12'
+    : 'grid-cols-1';
+
+  const editorColClass =
+    deviceType === 'desktop' || (deviceType === 'tablet' && isLandscape) ? 'col-span-5' : 'col-span-1';
+
+  const resultColClass = cookingMode
+    ? 'col-span-1'
+    : deviceType === 'desktop' || (deviceType === 'tablet' && isLandscape)
+    ? 'col-span-7'
+    : 'col-span-1';
+
+  const showEditorPane =
+    !cookingMode && (deviceType !== 'mobile' || mobilePane === 'both' || mobilePane === 'editor');
+  const showResultPane =
+    cookingMode || deviceType !== 'mobile' || mobilePane === 'both' || mobilePane === 'result';
+
+  const deviceBadgeInfo =
+    deviceType === 'mobile'
+      ? { icon: '📱', label: 'מותאם לנייד' }
+      : deviceType === 'tablet'
+      ? { icon: '📟', label: 'מותאם לטאבלט' }
+      : { icon: '💻', label: 'מותאם למחשב' };
+
   return (
     <main
       dir="rtl"
       className={
-        'min-h-screen overflow-x-hidden p-3 sm:p-5 md:p-7 font-sans transition-colors ' +
-        (darkMode
-          ? 'bg-slate-950 text-slate-100'
-          : 'bg-[#F7F4EF] text-stone-900')
+        'min-h-screen overflow-x-hidden font-sans transition-colors ' +
+        (deviceType === 'mobile' ? 'p-2.5 pb-10 ' : deviceType === 'tablet' ? 'p-4 ' : 'p-5 md:p-7 ') +
+        (darkMode ? 'bg-slate-950 text-slate-100' : 'bg-[#F7F4EF] text-stone-900')
       }
     >
-      <div className="max-w-7xl mx-auto space-y-4 min-w-0">
+      <div className="max-w-7xl mx-auto space-y-3.5 sm:space-y-4 min-w-0">
         {/* סרגל ניווט עליון */}
-        <header className={'flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 rounded-2xl border ' + cardClass}>
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-orange-500 via-amber-500 to-rose-500 text-white flex items-center justify-center text-2xl shadow-md shadow-orange-500/25 shrink-0">
+        <header className={'flex flex-wrap items-center justify-between gap-2.5 px-3.5 sm:px-4 py-3 sm:py-3.5 rounded-2xl border ' + cardClass}>
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-orange-500 via-amber-500 to-rose-500 text-white flex items-center justify-center text-xl sm:text-2xl shadow-md shadow-orange-500/25 shrink-0">
               👨‍🍳
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className={'text-base sm:text-xl font-black tracking-tight truncate ' + labelTitleClass}>
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <h1 className={'text-sm sm:text-xl font-black tracking-tight truncate ' + labelTitleClass}>
                   ממיר ומנהל מתכונים חכם
                 </h1>
                 <span
                   className={
-                    'hidden md:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ' +
+                    'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-extrabold border ' +
                     (darkMode
-                      ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
-                      : 'bg-orange-100 text-orange-800 border-orange-300')
+                      ? 'bg-slate-800 text-slate-300 border-slate-700'
+                      : 'bg-stone-100 text-stone-700 border-stone-300')
                   }
                 >
-                  AI Chef
+                  <span>{deviceBadgeInfo.icon}</span>
+                  <span>{deviceBadgeInfo.label}</span>
                 </span>
+                {hasUnsavedRecipe && (
+                  <span
+                    className={
+                      'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ' +
+                      (darkMode
+                        ? 'bg-amber-950/80 text-amber-300 border-amber-700'
+                        : 'bg-amber-100 text-amber-900 border-amber-300')
+                    }
+                  >
+                    ● לא נשמר
+                  </span>
+                )}
               </div>
-              <p className={'text-xs hidden sm:block ' + mutedTextClass}>
+              <p className={'text-xs hidden md:block ' + mutedTextClass}>
                 התאמת כמויות חכמה, עקיפת חסימות קישורים, חילוץ כלים אוטומטי וספר מתכונים אישי
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={handleToggleCookingMode}
               className={
-                'px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer ' +
+                'px-3 sm:px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer ' +
                 (cookingMode
                   ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-orange-500/30 ring-2 ring-orange-400/40'
                   : darkMode
@@ -886,7 +1009,7 @@ export default function Home() {
                   type="button"
                   onClick={() => setTopPanel((p) => (p === 'vault' ? 'none' : 'vault'))}
                   className={
-                    'px-3 py-2 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 cursor-pointer ' +
+                    'px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 cursor-pointer ' +
                     (topPanel === 'vault'
                       ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
                       : darkMode
@@ -894,14 +1017,14 @@ export default function Home() {
                       : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
                   }
                 >
-                  📚 ספר מתכונים ({savedRecipes.length})
+                  📚 {deviceType === 'mobile' ? 'ספר' : 'ספר מתכונים'} ({savedRecipes.length})
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setTopPanel((p) => (p === 'sync' ? 'none' : 'sync'))}
                   className={
-                    'px-3 py-2 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 cursor-pointer ' +
+                    'px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 cursor-pointer ' +
                     (topPanel === 'sync'
                       ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
                       : darkMode
@@ -909,7 +1032,7 @@ export default function Home() {
                       : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
                   }
                 >
-                  ☁️ סנכרון וגיבוי
+                  ☁️ {deviceType === 'mobile' ? 'גיבוי' : 'סנכרון וגיבוי'}
                 </button>
               </>
             )}
@@ -918,7 +1041,7 @@ export default function Home() {
               type="button"
               onClick={() => setIsGroceryOpen(true)}
               className={
-                'px-3 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer ' +
+                'px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer ' +
                 (darkMode
                   ? 'bg-emerald-950/80 border-emerald-700 text-emerald-300 hover:bg-emerald-900'
                   : 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100')
@@ -932,13 +1055,13 @@ export default function Home() {
               onClick={() => setDarkMode((prev) => !prev)}
               aria-label="החלף ערכת נושא"
               className={
-                'px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ' +
+                'px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ' +
                 (darkMode
                   ? 'bg-slate-800 border-slate-700 text-amber-300 hover:bg-slate-700'
                   : 'bg-stone-100 border-stone-300 text-stone-800 hover:bg-stone-200')
               }
             >
-              {darkMode ? '☀️ בהיר' : '🌙 כהה'}
+              {darkMode ? '☀️' : '🌙'}
             </button>
           </div>
         </header>
@@ -1043,9 +1166,9 @@ export default function Home() {
 
         {/* כרטיסיית ייבוא וחילוץ חכם */}
         {!cookingMode && (
-          <section className={'p-4 rounded-2xl border space-y-3 ' + cardClass}>
+          <section className={'p-3.5 sm:p-4 rounded-2xl border space-y-3 ' + cardClass}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span className={'text-xs font-black tracking-wide ' + (darkMode ? 'text-orange-400' : 'text-orange-700')}>
                   ✨ ייבוא מתכון חכם:
                 </span>
@@ -1053,7 +1176,7 @@ export default function Home() {
                   type="button"
                   onClick={() => toggleExtractor('url')}
                   className={
-                    'px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ' +
+                    'px-3 sm:px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ' +
                     (activeExtractor === 'url'
                       ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white border-orange-500 shadow-sm'
                       : darkMode
@@ -1068,7 +1191,7 @@ export default function Home() {
                   type="button"
                   onClick={() => toggleExtractor('image')}
                   className={
-                    'px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ' +
+                    'px-3 sm:px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ' +
                     (activeExtractor === 'image'
                       ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white border-orange-500 shadow-sm'
                       : darkMode
@@ -1083,7 +1206,7 @@ export default function Home() {
                   type="button"
                   onClick={() => toggleExtractor('text')}
                   className={
-                    'px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ' +
+                    'px-3 sm:px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ' +
                     (activeExtractor === 'text'
                       ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white border-orange-500 shadow-sm'
                       : darkMode
@@ -1114,7 +1237,7 @@ export default function Home() {
                     dir="ltr"
                     value={recipeUrl}
                     onChange={(e) => setRecipeUrl(e.target.value)}
-                    placeholder="https://example.com/recipe..."
+                    placeholder="https://www.10dakot.co.il/recipe/..."
                     className={'flex-1 px-3.5 py-2 rounded-xl border text-xs ' + inputClass}
                   />
                   <button
@@ -1127,7 +1250,7 @@ export default function Home() {
                   </button>
                 </div>
                 <p className={'text-[11px] ' + mutedTextClass}>
-                  🛡️ כולל מנגנון עקיפה רב-שכבתי (דפדפן מלא + מצב הדפסה + דפדפן ענן) לאתרים שחוסמים גישה רגילה.
+                  🛡️ מותאם לאתרי מתכונים ישראליים ובינלאומיים (10 דקות, ניקי ב, מאקו, וואלה ועוד) כולל עקיפת חסימות.
                 </p>
               </div>
             )}
@@ -1192,8 +1315,8 @@ export default function Home() {
           </section>
         )}
 
-        {/* סרגל בקרה בעל ניגודיות גבוהה: מכפיל, תזונה, מידות וטמפרטורה */}
-        <section className={'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 p-4 rounded-2xl border min-w-0 ' + cardClass}>
+        {/* סרגל בקרה מותאם אוטומטית למכשיר */}
+        <section className={'grid gap-3 p-3.5 sm:p-4 rounded-2xl border min-w-0 ' + controlsGridClass + ' ' + cardClass}>
           <div
             className={
               'p-3 rounded-xl border space-y-2 ' +
@@ -1334,11 +1457,59 @@ export default function Home() {
           </div>
         </section>
 
-        {/* אזור עבודה ראשי */}
-        <div className={'grid grid-cols-1 gap-4 min-w-0 ' + (cookingMode ? '' : 'lg:grid-cols-12')}>
+        {/* בורר תצוגה אוטומטי לטלפון נייד (מופיע רק בנייד מחוץ למצב בישול) */}
+        {deviceType === 'mobile' && !cookingMode && (
+          <div className={'grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl border ' + cardClass}>
+            <button
+              type="button"
+              onClick={() => setMobilePane('both')}
+              className={
+                'py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ' +
+                (mobilePane === 'both'
+                  ? 'bg-orange-500 text-white shadow-sm'
+                  : darkMode
+                  ? 'text-slate-300 hover:bg-slate-800'
+                  : 'text-stone-700 hover:bg-stone-100')
+              }
+            >
+              📑 הכל
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobilePane('editor')}
+              className={
+                'py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ' +
+                (mobilePane === 'editor'
+                  ? 'bg-orange-500 text-white shadow-sm'
+                  : darkMode
+                  ? 'text-slate-300 hover:bg-slate-800'
+                  : 'text-stone-700 hover:bg-stone-100')
+              }
+            >
+              ✍️ עורך
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobilePane('result')}
+              className={
+                'py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ' +
+                (mobilePane === 'result'
+                  ? 'bg-orange-500 text-white shadow-sm'
+                  : darkMode
+                  ? 'text-slate-300 hover:bg-slate-800'
+                  : 'text-stone-700 hover:bg-stone-100')
+              }
+            >
+              🍽️ מתכון ({parsedIngredients.length})
+            </button>
+          </div>
+        )}
+
+        {/* אזור עבודה ראשי מותאם למכשיר */}
+        <div className={'grid gap-4 min-w-0 ' + workspaceGridClass}>
           {/* עמודת קלט מאוחדת */}
-          {!cookingMode && (
-            <section className={'lg:col-span-5 flex flex-col justify-between space-y-3 p-4 rounded-2xl border min-w-0 overflow-hidden ' + cardClass}>
+          {showEditorPane && (
+            <section className={editorColClass + ' flex flex-col justify-between space-y-3 p-4 rounded-2xl border min-w-0 overflow-hidden ' + cardClass}>
               <div className="space-y-3">
                 <div
                   className={
@@ -1391,7 +1562,7 @@ export default function Home() {
                     טקסט המתכון המלא
                   </label>
                   <textarea
-                    rows={16}
+                    rows={deviceType === 'mobile' ? 10 : 16}
                     value={unifiedRecipeText}
                     onChange={(e) => setUnifiedRecipeText(e.target.value)}
                     placeholder="התחל לכתוב או להדביק כאן את המתכון שלך...&#10;&#10;המערכת תפריד אוטומטית מצרכים, כלים נדרשים, הכנות מראש, שלבי הכנה והערות."
@@ -1430,192 +1601,193 @@ export default function Home() {
           )}
 
           {/* עמודת מתכון מותאם ומוכן לעבודה */}
-          <section className={(cookingMode ? '' : 'lg:col-span-7 ') + 'space-y-4 p-4 sm:p-5 rounded-2xl border min-w-0 overflow-hidden ' + cardClass}>
-            {!hasRecipeContent ? (
-              <div
-                className={
-                  'h-full min-h-[380px] flex flex-col items-center justify-center text-center p-6 rounded-2xl border-2 border-dashed ' +
-                  (darkMode ? 'border-slate-700 bg-slate-800/30' : 'border-stone-300 bg-stone-50/70')
-                }
-              >
-                <div className="w-16 h-16 rounded-3xl bg-gradient-to-br from-orange-500/20 to-amber-500/25 border border-orange-500/30 flex items-center justify-center text-3xl mb-4 shadow-sm">
-                  🍽️
-                </div>
-                <h3 className={'text-base sm:text-lg font-black mb-1.5 ' + labelTitleClass}>
-                  המטבח מוכן — איזה מתכון מכינים היום?
-                </h3>
-                <p className={'text-xs sm:text-sm max-w-md leading-relaxed mb-5 ' + mutedTextClass}>
-                  הקלד או הדבק מתכון בעורך מימין, או בחר אחת מאפשרויות הייבוא המהירות למעלה. המערכת תחשב כמויות, תזהה כלים ותיצור רשימת הכנות מראש אוטומטית.
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => toggleExtractor('url')}
-                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white text-xs font-extrabold shadow-sm transition-all cursor-pointer"
-                  >
-                    🔗 ייבא מקישור
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleExtractor('image')}
-                    className={
-                      'px-4 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ' +
-                      (darkMode
-                        ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
-                        : 'bg-white border-stone-300 hover:bg-stone-100 text-stone-800')
-                    }
-                  >
-                    📷 סרוק תמונה
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTopPanel('vault')}
-                    className={
-                      'px-4 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ' +
-                      (darkMode
-                        ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
-                        : 'bg-white border-stone-300 hover:bg-stone-100 text-stone-800')
-                    }
-                  >
-                    📚 פתח ספר מתכונים
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <>
-                {/* כותרת מתכון + פעולות */}
+          {showResultPane && (
+            <section className={resultColClass + ' space-y-4 p-4 sm:p-5 rounded-2xl border min-w-0 overflow-hidden ' + cardClass}>
+              {!hasRecipeContent ? (
                 <div
                   className={
-                    'flex flex-wrap items-center justify-between gap-2 pb-3 border-b ' +
-                    (darkMode ? 'border-slate-800' : 'border-stone-200')
+                    'h-full min-h-[340px] flex flex-col items-center justify-center text-center p-6 rounded-2xl border-2 border-dashed ' +
+                    (darkMode ? 'border-slate-700 bg-slate-800/30' : 'border-stone-300 bg-stone-50/70')
                   }
                 >
-                  <div className="flex items-center gap-2.5 flex-1 min-w-[180px]">
-                    <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-white flex items-center justify-center text-sm shadow-sm shrink-0">
-                      ✨
-                    </span>
-                    <input
-                      type="text"
-                      value={recipeName}
-                      onChange={(e) => setRecipeName(e.target.value)}
-                      placeholder="הוסף שם למתכון..."
-                      className={
-                        'flex-1 min-w-0 px-3 py-1.5 rounded-xl border text-sm font-extrabold ' +
-                        (darkMode
-                          ? 'bg-slate-800 border-slate-700 text-white'
-                          : 'bg-orange-50 border-orange-300 text-stone-900')
-                      }
-                    />
+                  <div className="w-16 h-16 rounded-3xl bg-gradient-to-br from-orange-500/20 to-amber-500/25 border border-orange-500/30 flex items-center justify-center text-3xl mb-4 shadow-sm">
+                    🍽️
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <h3 className={'text-base sm:text-lg font-black mb-1.5 ' + labelTitleClass}>
+                    המטבח מוכן — איזה מתכון מכינים היום?
+                  </h3>
+                  <p className={'text-xs sm:text-sm max-w-md leading-relaxed mb-5 ' + mutedTextClass}>
+                    הקלד או הדבק מתכון בעורך, או בחר אחת מאפשרויות הייבוא המהירות למעלה. המערכת תחשב כמויות, תזהה כלים ותיצור רשימת הכנות מראש אוטומטית.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
-                      onClick={handleAddCurrentToGrocery}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                      onClick={() => toggleExtractor('url')}
+                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white text-xs font-extrabold shadow-sm transition-all cursor-pointer"
                     >
-                      + לקניות
+                      🔗 ייבא מקישור
                     </button>
                     <button
                       type="button"
-                      onClick={handleShareWhatsApp}
-                      className="px-3 py-1.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                      onClick={() => toggleExtractor('image')}
+                      className={
+                        'px-4 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ' +
+                        (darkMode
+                          ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
+                          : 'bg-white border-stone-300 hover:bg-stone-100 text-stone-800')
+                      }
                     >
-                      וואטסאפ
+                      📷 סרוק תמונה
                     </button>
                     <button
                       type="button"
-                      onClick={handleCopyRecipe}
-                      className={'px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ' + inputClass}
+                      onClick={() => setTopPanel('vault')}
+                      className={
+                        'px-4 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ' +
+                        (darkMode
+                          ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
+                          : 'bg-white border-stone-300 hover:bg-stone-100 text-stone-800')
+                      }
                     >
-                      {copySuccess ? '✓ הועתק' : 'העתק'}
+                      📚 פתח ספר מתכונים
                     </button>
                   </div>
                 </div>
+              ) : (
+                <>
+                  {/* כותרת מתכון + פעולות */}
+                  <div
+                    className={
+                      'flex flex-wrap items-center justify-between gap-2 pb-3 border-b ' +
+                      (darkMode ? 'border-slate-800' : 'border-stone-200')
+                    }
+                  >
+                    <div className="flex items-center gap-2.5 flex-1 min-w-[180px]">
+                      <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-white flex items-center justify-center text-sm shadow-sm shrink-0">
+                        ✨
+                      </span>
+                      <input
+                        type="text"
+                        value={recipeName}
+                        onChange={(e) => setRecipeName(e.target.value)}
+                        placeholder="הוסף שם למתכון..."
+                        className={
+                          'flex-1 min-w-0 px-3 py-1.5 rounded-xl border text-sm font-extrabold ' +
+                          (darkMode
+                            ? 'bg-slate-800 border-slate-700 text-white'
+                            : 'bg-orange-50 border-orange-300 text-stone-900')
+                        }
+                      />
+                    </div>
 
-                {/* סרגל המרת יחידות גלובלי */}
-                {parsedIngredients.length > 0 && (
-                  <GlobalUnitBar
-                    globalUnit={globalUnit}
-                    onChangeGlobalUnit={(u) => {
-                      setGlobalUnit(u);
-                      if (u === 'original') setLineUnits({});
-                    }}
-                    hasOverrides={hasUnitOverrides}
-                    onResetAll={() => {
-                      setGlobalUnit('original');
-                      setLineUnits({});
-                    }}
-                    darkMode={darkMode}
-                  />
-                )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleAddCurrentToGrocery}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                      >
+                        + לקניות
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleShareWhatsApp}
+                        className="px-3 py-1.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                      >
+                        וואטסאפ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyRecipe}
+                        className={'px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ' + inputClass}
+                      >
+                        {copySuccess ? '✓ הועתק' : 'העתק'}
+                      </button>
+                    </div>
+                  </div>
 
-                {/* 1. מצרכים מותאמים */}
-                {parsedIngredients.length > 0 && (
-                  <div className="space-y-2">
-                    <h3
-                      className={
-                        'text-xs font-black uppercase tracking-wider flex items-center gap-1.5 ' +
-                        (darkMode ? 'text-orange-400' : 'text-orange-700')
-                      }
-                    >
-                      <span>🛒</span>
-                      <span>1. מצרכים מותאמים (x{scaleFactor})</span>
-                    </h3>
-                    <ul className="space-y-1.5">
-                      {parsedIngredients.map((item, idx) => {
-                        const key = 'ing-' + idx;
-                        const isChecked = !!checkedItems[key];
-                        const hasMeasure = item.scaledAmount !== null;
-                        const effectiveUnit = item.effectiveUnit;
+                  {/* סרגל המרת יחידות גלובלי */}
+                  {parsedIngredients.length > 0 && (
+                    <GlobalUnitBar
+                      globalUnit={globalUnit}
+                      onChangeGlobalUnit={(u) => {
+                        setGlobalUnit(u);
+                        if (u === 'original') setLineUnits({});
+                      }}
+                      hasOverrides={hasUnitOverrides}
+                      onResetAll={() => {
+                        setGlobalUnit('original');
+                        setLineUnits({});
+                      }}
+                      darkMode={darkMode}
+                    />
+                  )}
 
-                        return (
-                          <li
-                            key={key}
-                            className={
-                              'flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-all ' +
-                              (isChecked
-                                ? 'opacity-50 ' + (darkMode ? 'bg-slate-800/40 border-slate-800' : 'bg-stone-100 border-stone-200')
-                                : darkMode
-                                ? 'bg-slate-800 border-slate-700 hover:border-orange-500/40'
-                                : 'bg-stone-50 border-stone-200 hover:border-orange-300')
-                            }
-                          >
-                            <div
-                              onClick={() => setCheckedItems((p) => ({ ...p, [key]: !p[key] }))}
-                              className="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1"
+                  {/* 1. מצרכים מותאמים */}
+                  {parsedIngredients.length > 0 && (
+                    <div className="space-y-2">
+                      <h3
+                        className={
+                          'text-xs font-black uppercase tracking-wider flex items-center gap-1.5 ' +
+                          (darkMode ? 'text-orange-400' : 'text-orange-700')
+                        }
+                      >
+                        <span>🛒</span>
+                        <span>1. מצרכים מותאמים (x{scaleFactor})</span>
+                      </h3>
+                      <ul className="space-y-1.5">
+                        {parsedIngredients.map((item, idx) => {
+                          const key = 'ing-' + idx;
+                          const isChecked = !!checkedItems[key];
+                          const hasMeasure = item.scaledAmount !== null;
+                          const effectiveUnit = item.effectiveUnit;
+
+                          return (
+                            <li
+                              key={key}
+                              className={
+                                'flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-all ' +
+                                (isChecked
+                                  ? 'opacity-50 ' + (darkMode ? 'bg-slate-800/40 border-slate-800' : 'bg-stone-100 border-stone-200')
+                                  : darkMode
+                                  ? 'bg-slate-800 border-slate-700 hover:border-orange-500/40'
+                                  : 'bg-stone-50 border-stone-200 hover:border-orange-300')
+                              }
                             >
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={() => {}}
-                                className="mt-1 accent-orange-500 shrink-0"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div
-                                  className={
-                                    (cookingMode ? 'text-base ' : 'text-xs sm:text-sm ') +
-                                    'font-semibold break-words ' +
-                                    (isChecked ? 'line-through' : '')
-                                  }
-                                >
-                                  {item.finalDisplayText}
-                                </div>
-                                {item.substitutionNote && (
+                              <div
+                                onClick={() => setCheckedItems((p) => ({ ...p, [key]: !p[key] }))}
+                                className="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => {}}
+                                  className="mt-1 accent-orange-500 shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
                                   <div
                                     className={
-                                      'text-[11px] font-semibold mt-0.5 ' +
-                                      (darkMode ? 'text-emerald-400' : 'text-emerald-700')
+                                      (cookingMode || deviceType === 'mobile' ? 'text-sm sm:text-base ' : 'text-xs sm:text-sm ') +
+                                      'font-semibold break-words ' +
+                                      (isChecked ? 'line-through' : '')
                                     }
                                   >
-                                    💡 {item.substitutionNote}
+                                    {item.finalDisplayText}
                                   </div>
-                                )}
+                                  {item.substitutionNote && (
+                                    <div
+                                      className={
+                                        'text-[11px] font-semibold mt-0.5 ' +
+                                        (darkMode ? 'text-emerald-400' : 'text-emerald-700')
+                                      }
+                                    >
+                                      💡 {item.substitutionNote}
+                                    </div>
+                                  )}
+                                </div>
                               </div>
-                            </div>
 
-                            <div className="shrink-0">
-                              {hasMeasure && (
+                              <div className="shrink-0">
+                                {hasMeasure && (
                           <IngredientUnitSelect
                             
                             value={effectiveUnit}
@@ -1626,214 +1798,215 @@ export default function Home() {
                             darkMode={darkMode}
                           />
                         )}
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                )}
-
-                {/* הכנות מראש — מתחת למצרכים */}
-                <div className="pt-1">
-                  <PrepChecklistCard
-                    steps={processedSteps.filter((s) => s.kind === 'step').map((s) => s.text)}
-                    ingredients={parsedIngredients.map((i) => i.finalDisplayText)}
-                    darkMode={darkMode}
-                  />
-                </div>
-
-                {/* כלים וציוד */}
-                {equipmentList.length > 0 && (
-                  <div className="space-y-2 pt-1">
-                    <h3
-                      className={
-                        'text-xs font-black flex items-center gap-1.5 ' +
-                        (darkMode ? 'text-amber-300' : 'text-amber-800')
-                      }
-                    >
-                      <span>🧰</span>
-                      <span>כלים וציוד נדרשים (חולצו אוטומטית)</span>
-                    </h3>
-                    <div className="flex flex-wrap gap-1.5">
-                      {equipmentList.map((eq, idx) => {
-                        const key = 'eq-' + idx;
-                        const done = !!checkedEquipment[key];
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            onClick={() => setCheckedEquipment((p) => ({ ...p, [key]: !p[key] }))}
-                            className={
-                              'px-3 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer ' +
-                              (done
-                                ? 'line-through opacity-50 ' + inputClass
-                                : darkMode
-                                ? 'bg-slate-800 border-slate-700 text-amber-200 hover:border-amber-500/50'
-                                : 'bg-amber-100/80 border-amber-300 text-amber-950 hover:bg-amber-200/70')
-                            }
-                          >
-                            {done ? '✓ ' : ''}
-                            {eq}
-                          </button>
-                        );
-                      })}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {/* 2. שלבי הכנה */}
-                {processedSteps.length > 0 && (
-                  <div className="space-y-2 pt-1">
-                    <h3
-                      className={
-                        'text-xs font-black uppercase tracking-wider flex items-center gap-1.5 ' +
-                        (darkMode ? 'text-orange-400' : 'text-orange-700')
-                      }
-                    >
-                      <span>👨‍🍳</span>
-                      <span>2. שלבי הכנה</span>
-                    </h3>
-                    <div className="space-y-2">
-                      {processedSteps.map((entry) => {
-                        if (entry.kind === 'heading') {
+                  {/* הכנות מראש — מתחת למצרכים */}
+                  <div className="pt-1">
+                    <PrepChecklistCard
+                      steps={processedSteps.filter((s) => s.kind === 'step').map((s) => s.text)}
+                      ingredients={parsedIngredients.map((i) => i.finalDisplayText)}
+                      darkMode={darkMode}
+                    />
+                  </div>
+
+                  {/* כלים וציוד */}
+                  {equipmentList.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <h3
+                        className={
+                          'text-xs font-black flex items-center gap-1.5 ' +
+                          (darkMode ? 'text-amber-300' : 'text-amber-800')
+                        }
+                      >
+                        <span>🧰</span>
+                        <span>כלים וציוד נדרשים (חולצו אוטומטית)</span>
+                      </h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {equipmentList.map((eq, idx) => {
+                          const key = 'eq-' + idx;
+                          const done = !!checkedEquipment[key];
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => setCheckedEquipment((p) => ({ ...p, [key]: !p[key] }))}
+                              className={
+                                'px-3 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer ' +
+                                (done
+                                  ? 'line-through opacity-50 ' + inputClass
+                                  : darkMode
+                                  ? 'bg-slate-800 border-slate-700 text-amber-200 hover:border-amber-500/50'
+                                  : 'bg-amber-100/80 border-amber-300 text-amber-950 hover:bg-amber-200/70')
+                              }
+                            >
+                              {done ? '✓ ' : ''}
+                              {eq}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 2. שלבי הכנה */}
+                  {processedSteps.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <h3
+                        className={
+                          'text-xs font-black uppercase tracking-wider flex items-center gap-1.5 ' +
+                          (darkMode ? 'text-orange-400' : 'text-orange-700')
+                        }
+                      >
+                        <span>👨‍🍳</span>
+                        <span>2. שלבי הכנה</span>
+                      </h3>
+                      <div className="space-y-2">
+                        {processedSteps.map((entry) => {
+                          if (entry.kind === 'heading') {
+                            return (
+                              <div
+                                key={entry.id}
+                                className={
+                                  'px-3.5 py-2 rounded-xl border-r-4 border-orange-500 font-extrabold text-xs sm:text-sm flex items-center gap-2 mt-2 ' +
+                                  (darkMode ? 'bg-slate-800 text-orange-300' : 'bg-orange-100/80 text-orange-950')
+                                }
+                              >
+                                <span>{getHeadingBadgeIcon(entry.title)}</span>
+                                <span>{entry.title}</span>
+                              </div>
+                            );
+                          }
+
+                          const stepKey = entry.id;
+                          const isChecked = !!checkedItems[stepKey];
+
                           return (
                             <div
                               key={entry.id}
                               className={
-                                'px-3.5 py-2 rounded-xl border-r-4 border-orange-500 font-extrabold text-xs sm:text-sm flex items-center gap-2 mt-2 ' +
-                                (darkMode ? 'bg-slate-800 text-orange-300' : 'bg-orange-100/80 text-orange-950')
+                                'p-3 rounded-xl border transition-all ' +
+                                (isChecked
+                                  ? 'opacity-50 ' + (darkMode ? 'bg-slate-800/40 border-slate-800' : 'bg-stone-100 border-stone-200')
+                                  : darkMode
+                                  ? 'bg-slate-800 border-slate-700'
+                                  : 'bg-white border-stone-200 shadow-2xs')
                               }
                             >
-                              <span>{getHeadingBadgeIcon(entry.title)}</span>
-                              <span>{entry.title}</span>
+                              <div
+                                onClick={() => setCheckedItems((p) => ({ ...p, [stepKey]: !p[stepKey] }))}
+                                className="flex items-start gap-2.5 cursor-pointer"
+                              >
+                                <span className="w-6 h-6 rounded-full bg-gradient-to-br from-orange-500 to-amber-600 text-white text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
+                                  {entry.stepNumber}
+                                </span>
+                                <p
+                                  className={
+                                    (cookingMode || deviceType === 'mobile' ? 'text-sm sm:text-base ' : 'text-xs sm:text-sm ') +
+                                    'leading-relaxed break-words min-w-0 flex-1 ' +
+                                    (isChecked ? 'line-through' : '')
+                                  }
+                                >
+                                  {entry.text}
+                                </p>
+                              </div>
+
+                              {entry.airFryer && (
+                                <div
+                                  className={
+                                    'mt-2 mr-8 px-3 py-1.5 rounded-lg border text-[11px] font-bold ' +
+                                    (darkMode
+                                      ? 'bg-emerald-950/70 border-emerald-700 text-emerald-300'
+                                      : 'bg-emerald-50 border-emerald-300 text-emerald-900')
+                                  }
+                                >
+                                  💨 {entry.airFryer.summary}
+                                </div>
+                              )}
+
+                              {cookingMode && entry.timers.length > 0 && (
+                                <div className="mt-2.5 mr-8 flex flex-wrap items-center gap-2">
+                                  {entry.timers.map((tm) => {
+                                    const selectedReminder = stepReminderPrefs[tm.id] ?? 1;
+                                    return (
+                                      <div
+                                        key={tm.id}
+                                        className={
+                                          'inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs ' +
+                                          (darkMode
+                                            ? 'bg-amber-950/60 border-amber-700 text-amber-200'
+                                            : 'bg-amber-50 border-amber-300 text-amber-950')
+                                        }
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => handleStartTimer(tm.id, tm.label, tm.seconds, entry.stepNumber)}
+                                          className="font-extrabold hover:underline flex items-center gap-1 cursor-pointer"
+                                        >
+                                          ⏱️ הפעל טיימר: {tm.label}
+                                        </button>
+                                        <span className="opacity-40">|</span>
+                                        <label className="flex items-center gap-1 text-[11px] font-semibold">
+                                          <span>🔔 תזכורת:</span>
+                                          <select
+                                            value={selectedReminder}
+                                            onChange={(e) =>
+                                              setStepReminderPrefs((prev) => ({
+                                                ...prev,
+                                                [tm.id]: Number(e.target.value),
+                                              }))
+                                            }
+                                            className={
+                                              'px-1.5 py-0.5 rounded-md border text-[11px] ' +
+                                              (darkMode ? 'bg-slate-900 border-slate-600 text-white' : 'bg-white border-amber-300 text-stone-900')
+                                            }
+                                          >
+                                            <option value={0}>ללא</option>
+                                            <option value={1}>1 דק׳ לפני</option>
+                                            <option value={2}>2 דק׳ לפני</option>
+                                            <option value={3}>3 דק׳ לפני</option>
+                                            <option value={5}>5 דק׳ לפני</option>
+                                          </select>
+                                        </label>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             </div>
                           );
-                        }
-
-                        const stepKey = entry.id;
-                        const isChecked = !!checkedItems[stepKey];
-
-                        return (
-                          <div
-                            key={entry.id}
-                            className={
-                              'p-3 rounded-xl border transition-all ' +
-                              (isChecked
-                                ? 'opacity-50 ' + (darkMode ? 'bg-slate-800/40 border-slate-800' : 'bg-stone-100 border-stone-200')
-                                : darkMode
-                                ? 'bg-slate-800 border-slate-700'
-                                : 'bg-white border-stone-200 shadow-2xs')
-                            }
-                          >
-                            <div
-                              onClick={() => setCheckedItems((p) => ({ ...p, [stepKey]: !p[stepKey] }))}
-                              className="flex items-start gap-2.5 cursor-pointer"
-                            >
-                              <span className="w-6 h-6 rounded-full bg-gradient-to-br from-orange-500 to-amber-600 text-white text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
-                                {entry.stepNumber}
-                              </span>
-                              <p
-                                className={
-                                  (cookingMode ? 'text-base ' : 'text-xs sm:text-sm ') +
-                                  'leading-relaxed break-words min-w-0 flex-1 ' +
-                                  (isChecked ? 'line-through' : '')
-                                }
-                              >
-                                {entry.text}
-                              </p>
-                            </div>
-
-                            {entry.airFryer && (
-                              <div
-                                className={
-                                  'mt-2 mr-8 px-3 py-1.5 rounded-lg border text-[11px] font-bold ' +
-                                  (darkMode
-                                    ? 'bg-emerald-950/70 border-emerald-700 text-emerald-300'
-                                    : 'bg-emerald-50 border-emerald-300 text-emerald-900')
-                                }
-                              >
-                                💨 {entry.airFryer.summary}
-                              </div>
-                            )}
-
-                            {cookingMode && entry.timers.length > 0 && (
-                              <div className="mt-2.5 mr-8 flex flex-wrap items-center gap-2">
-                                {entry.timers.map((tm) => {
-                                  const selectedReminder = stepReminderPrefs[tm.id] ?? 1;
-                                  return (
-                                    <div
-                                      key={tm.id}
-                                      className={
-                                        'inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs ' +
-                                        (darkMode
-                                          ? 'bg-amber-950/60 border-amber-700 text-amber-200'
-                                          : 'bg-amber-50 border-amber-300 text-amber-950')
-                                      }
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => handleStartTimer(tm.id, tm.label, tm.seconds, entry.stepNumber)}
-                                        className="font-extrabold hover:underline flex items-center gap-1 cursor-pointer"
-                                      >
-                                        ⏱️ הפעל טיימר: {tm.label}
-                                      </button>
-                                      <span className="opacity-40">|</span>
-                                      <label className="flex items-center gap-1 text-[11px] font-semibold">
-                                        <span>🔔 תזכורת:</span>
-                                        <select
-                                          value={selectedReminder}
-                                          onChange={(e) =>
-                                            setStepReminderPrefs((prev) => ({
-                                              ...prev,
-                                              [tm.id]: Number(e.target.value),
-                                            }))
-                                          }
-                                          className={
-                                            'px-1.5 py-0.5 rounded-md border text-[11px] ' +
-                                            (darkMode ? 'bg-slate-900 border-slate-600 text-white' : 'bg-white border-amber-300 text-stone-900')
-                                          }
-                                        >
-                                          <option value={0}>ללא</option>
-                                          <option value={1}>1 דק׳ לפני</option>
-                                          <option value={2}>2 דק׳ לפני</option>
-                                          <option value={3}>3 דק׳ לפני</option>
-                                          <option value={5}>5 דק׳ לפני</option>
-                                        </select>
-                                      </label>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {/* הערות וטיפים */}
-                {notesList.length > 0 && (
-                  <div
-                    className={
-                      'p-3 rounded-xl border space-y-1 ' +
-                      (darkMode
-                        ? 'bg-amber-950/40 border-amber-700/60 text-amber-200'
-                        : 'bg-amber-50 border-amber-300 text-amber-950')
-                    }
-                  >
-                    <div className="text-xs font-extrabold">💡 הערות וטיפים</div>
-                    <ul className="list-disc list-inside text-xs space-y-0.5">
-                      {notesList.map((n, i) => (
-                        <li key={i}>{n}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </>
-            )}
-          </section>
+                  {/* הערות וטיפים */}
+                  {notesList.length > 0 && (
+                    <div
+                      className={
+                        'p-3 rounded-xl border space-y-1 ' +
+                        (darkMode
+                          ? 'bg-amber-950/40 border-amber-700/60 text-amber-200'
+                          : 'bg-amber-50 border-amber-300 text-amber-950')
+                      }
+                    >
+                      <div className="text-xs font-extrabold">💡 הערות וטיפים</div>
+                      <ul className="list-disc list-inside text-xs space-y-0.5">
+                        {notesList.map((n, i) => (
+                          <li key={i}>{n}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
         </div>
 
         {/* שמירת מתכון לספרייה עם חסימה והתראה בשדות חסרים */}
@@ -1862,7 +2035,7 @@ export default function Home() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-start">
+            <div className={'grid gap-3 items-start ' + controlsGridClass}>
               <div>
                 <label className={'text-[11px] font-bold block mb-1 ' + labelTitleClass}>שם המתכון *</label>
                 <input
@@ -1948,7 +2121,7 @@ export default function Home() {
                 />
               </div>
 
-              <div className="flex flex-col justify-between gap-2.5 pt-5">
+              <div className={'flex flex-col justify-between gap-2.5 ' + (deviceType === 'mobile' ? 'pt-1' : 'pt-5')}>
                 <label className={'flex items-center gap-2 text-xs font-bold cursor-pointer ' + labelTitleClass}>
                   <input
                     type="checkbox"
