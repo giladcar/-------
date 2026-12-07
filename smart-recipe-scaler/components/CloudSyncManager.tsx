@@ -65,19 +65,120 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [statusNote, setStatusNote] = useState<string>('');
 
-  // מצב בישול: מניעת כיבוי מסך אוטומטית (Screen Wake Lock API)
-  const [cookModeActive, setCookModeActive] = useState<boolean>(false);
-  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
-
   // מצב רשת והתקנת PWA (Offline Support)
   const [isOffline, setIsOffline] = useState<boolean>(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  // הפניות לניהול Screen Wake Lock API מול כפתור "מצב בישול" הקיים באפליקציה
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+  const cookModeActiveRef = useRef<boolean>(false);
+  const explicitEventReceivedRef = useRef<boolean>(false);
 
   const isApplyingRemoteRef = useRef<boolean>(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAppliedVersionRef = useRef<string>('');
   const lastPushedSnapshotRef = useRef<string>('');
   const didInitialAutoSyncRef = useRef<boolean>(false);
+
+  const requestScreenWakeLock = useCallback(async () => {
+    if (typeof navigator === 'undefined') return;
+    if (wakeLockRef.current && !wakeLockRef.current.released) return;
+    const navWithWakeLock = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
+    };
+    if (!navWithWakeLock.wakeLock) return;
+    try {
+      wakeLockRef.current = await navWithWakeLock.wakeLock.request('screen');
+    } catch {
+      // הדפדפן חסם נעילת מסך (למשל במצב חיסכון בסוללה)
+    }
+  }, []);
+
+  const releaseScreenWakeLock = useCallback(async () => {
+    if (wakeLockRef.current && !wakeLockRef.current.released) {
+      await wakeLockRef.current.release().catch(() => {});
+    }
+    wakeLockRef.current = null;
+  }, []);
+
+  const syncWakeLockState = useCallback(
+    async (active: boolean) => {
+      cookModeActiveRef.current = active;
+      if (active) {
+        await requestScreenWakeLock();
+      } else {
+        await releaseScreenWakeLock();
+      }
+    },
+    [requestScreenWakeLock, releaseScreenWakeLock]
+  );
+
+  // חיבור אוטומטי לכפתור "מצב בישול" הקיים בראש האתר (ללא כפתור נוסף)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handleCustomCookMode = (e: Event) => {
+      const detail = (e as CustomEvent<{ active?: boolean }>).detail;
+      if (typeof detail?.active === 'boolean') {
+        explicitEventReceivedRef.current = true;
+        syncWakeLockState(detail.active);
+      }
+    };
+
+    const handleDocumentClick = (e: MouseEvent) => {
+      if (explicitEventReceivedRef.current) return;
+      const target = e.target as HTMLElement | null;
+      const btn = target?.closest('button, [role="button"]') as HTMLElement | null;
+      if (!btn) return;
+
+      const label = (btn.textContent || '').trim();
+      if (!label.includes('מצב בישול')) return;
+
+      const isExiting =
+        label.includes('יציאה') ||
+        label.includes('סיום') ||
+        label.includes('סגור') ||
+        label.includes('בטל');
+
+      const nextActive = isExiting ? false : !cookModeActiveRef.current;
+      syncWakeLockState(nextActive);
+
+      // אימות מצב הכפתור ב-DOM מיד לאחר עדכון ה-State של React
+      setTimeout(() => {
+        if (explicitEventReceivedRef.current) return;
+        const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
+        const cookButtons = buttons.filter((b) => (b.textContent || '').includes('מצב בישול'));
+        if (cookButtons.length === 0) return;
+
+        const hasExitLabel = cookButtons.some((b) => {
+          const txt = b.textContent || '';
+          return txt.includes('יציאה') || txt.includes('סיום') || txt.includes('פעיל');
+        });
+        const hasPressedAttr = cookButtons.some((b) => b.getAttribute('aria-pressed') === 'true');
+
+        if (hasExitLabel || hasPressedAttr) {
+          syncWakeLockState(true);
+        }
+      }, 80);
+    };
+
+    const handleVisibilityWake = () => {
+      if (document.visibilityState === 'visible' && cookModeActiveRef.current) {
+        requestScreenWakeLock();
+      }
+    };
+
+    window.addEventListener('smart-recipe-cook-mode', handleCustomCookMode);
+    document.addEventListener('click', handleDocumentClick, true);
+    document.addEventListener('visibilitychange', handleVisibilityWake);
+
+    return () => {
+      window.removeEventListener('smart-recipe-cook-mode', handleCustomCookMode);
+      document.removeEventListener('click', handleDocumentClick, true);
+      document.removeEventListener('visibilitychange', handleVisibilityWake);
+      releaseScreenWakeLock();
+    };
+  }, [syncWakeLockState, requestScreenWakeLock, releaseScreenWakeLock]);
 
   // רישום Service Worker + Web App Manifest + האזנה למצב Offline
   useEffect(() => {
@@ -113,51 +214,6 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
     };
   }, []);
-
-  // ניהול Screen Wake Lock API בזמן מצב בישול
-  const requestScreenWakeLock = useCallback(async () => {
-    if (typeof navigator === 'undefined') return false;
-    const navWithWakeLock = navigator as Navigator & {
-      wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
-    };
-    if (!navWithWakeLock.wakeLock) return false;
-    try {
-      wakeLockRef.current = await navWithWakeLock.wakeLock.request('screen');
-      return true;
-    } catch {
-      return false;
-    }
-  }, []);
-
-  const toggleCookMode = async () => {
-    if (cookModeActive) {
-      setCookModeActive(false);
-      if (wakeLockRef.current && !wakeLockRef.current.released) {
-        await wakeLockRef.current.release().catch(() => {});
-      }
-      wakeLockRef.current = null;
-      return;
-    }
-
-    const locked = await requestScreenWakeLock();
-    setCookModeActive(true);
-    if (!locked) {
-      setStatusNote('הדפדפן או המכשיר מגבילים נעילת מסך אוטומטית, אך מצב הבישול הופעל.');
-    }
-  };
-
-  useEffect(() => {
-    if (!cookModeActive) return;
-    const handleVisibilityWake = () => {
-      if (document.visibilityState === 'visible') {
-        requestScreenWakeLock();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityWake);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityWake);
-    };
-  }, [cookModeActive, requestScreenWakeLock]);
 
   const applyRemoteEntriesLive = useCallback((remotePayload: Record<string, string>, versionTag: string) => {
     if (typeof window === 'undefined') return;
@@ -266,50 +322,47 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
     [applyRemoteEntriesLive]
   );
 
-  const scheduleCloudUpload = useCallback(
-    (keyToUse: string) => {
-      if (!keyToUse || isApplyingRemoteRef.current) return;
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+  const scheduleCloudUpload = useCallback((keyToUse: string) => {
+    if (!keyToUse || isApplyingRemoteRef.current) return;
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
 
-      setSyncStatus('syncing');
-      debounceTimerRef.current = setTimeout(async () => {
-        const entries = normalizeEntries(collectSyncableEntries());
-        const snapshot = JSON.stringify(entries);
-        if (snapshot === lastPushedSnapshotRef.current) {
+    setSyncStatus('syncing');
+    debounceTimerRef.current = setTimeout(async () => {
+      const entries = normalizeEntries(collectSyncableEntries());
+      const snapshot = JSON.stringify(entries);
+      if (snapshot === lastPushedSnapshotRef.current) {
+        setSyncStatus('synced');
+        return;
+      }
+
+      const deviceId = getOrCreateDeviceId();
+      try {
+        if (isFirebaseConfigured()) {
+          const versionMs = await pushToFirebaseSyncSpace(keyToUse, entries, deviceId);
+          lastPushedSnapshotRef.current = snapshot;
+          lastAppliedVersionRef.current = String(versionMs);
+          window.localStorage.setItem(LAST_TS_STORAGE, String(versionMs));
           setSyncStatus('synced');
-          return;
-        }
-
-        const deviceId = getOrCreateDeviceId();
-        try {
-          if (isFirebaseConfigured()) {
-            const versionMs = await pushToFirebaseSyncSpace(keyToUse, entries, deviceId);
+          setStatusNote('');
+        } else {
+          const resolved = await resolveSupabaseConfig();
+          if (resolved.url && resolved.anonKey) {
+            const saved = await pushCloudState(keyToUse, entries, deviceId);
             lastPushedSnapshotRef.current = snapshot;
-            lastAppliedVersionRef.current = String(versionMs);
-            window.localStorage.setItem(LAST_TS_STORAGE, String(versionMs));
+            if (saved.updated_at) {
+              lastAppliedVersionRef.current = saved.updated_at;
+              window.localStorage.setItem(LAST_TS_STORAGE, saved.updated_at);
+            }
             setSyncStatus('synced');
             setStatusNote('');
-          } else {
-            const resolved = await resolveSupabaseConfig();
-            if (resolved.url && resolved.anonKey) {
-              const saved = await pushCloudState(keyToUse, entries, deviceId);
-              lastPushedSnapshotRef.current = snapshot;
-              if (saved.updated_at) {
-                lastAppliedVersionRef.current = saved.updated_at;
-                window.localStorage.setItem(LAST_TS_STORAGE, saved.updated_at);
-              }
-              setSyncStatus('synced');
-              setStatusNote('');
-            }
           }
-        } catch (err) {
-          setSyncStatus('error');
-          setStatusNote(err instanceof Error ? err.message : 'שגיאה בשמירה לענן');
         }
-      }, 350);
-    },
-    []
-  );
+      } catch (err) {
+        setSyncStatus('error');
+        setStatusNote(err instanceof Error ? err.message : 'שגיאה בשמירה לענן');
+      }
+    }, 350);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || didInitialAutoSyncRef.current) return;
@@ -327,7 +380,6 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
     setFirebaseReady(isFirebaseConfigured());
   }, []);
 
-  // מאזין Firebase Firestore בזמן אמת (onSnapshot) או גיבוי Supabase
   useEffect(() => {
     if (typeof window === 'undefined' || !activeSyncKey) return;
 
@@ -455,22 +507,6 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
           📲 התקן כאפליקציה
         </button>
       )}
-
-      <button
-        type="button"
-        onClick={toggleCookMode}
-        title="מונע כיבוי מסך אוטומטי בזמן בישול במטבח"
-        className={
-          'px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ' +
-          (cookModeActive
-            ? 'bg-amber-500 border-amber-400 text-slate-950 shadow-sm'
-            : darkMode
-            ? 'bg-slate-800/80 border-slate-700 text-slate-200 hover:bg-slate-700'
-            : 'bg-stone-100 border-stone-300 text-stone-800 hover:bg-stone-200')
-        }
-      >
-        <span>{cookModeActive ? '🔆 מצב בישול פעיל (מסך דולק)' : '👨‍🍳 מצב בישול'}</span>
-      </button>
 
       <button
         type="button"

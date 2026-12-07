@@ -170,6 +170,11 @@ export default function SmartRecipeScalerPage() {
   const [showAirFryerHints, setShowAirFryerHints] = useState<boolean>(true);
   const [darkMode, setDarkMode] = useState<boolean>(false);
   const [cookingMode, setCookingMode] = useState<boolean>(false);
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('smart-recipe-cook-mode', { detail: { active: Boolean(cookingMode) } }));
+    }
+  }, [cookingMode]);
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState<boolean>(false);
   const [timers, setTimers] = useState<Record<string, ActiveTimerState>>({});
