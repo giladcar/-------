@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { fetchRecipeFromUrlSmart } from '@/lib/smartRecipeFetcher';
+import { fetchRecipeFromUrlSmart, parseHtmlForRecipe } from '@/lib/smartRecipeFetcher';
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const url = typeof body?.url === 'string' ? body.url.trim() : '';
+    const rawHtml = typeof body?.rawHtml === 'string' ? body.rawHtml : '';
+
+    if (rawHtml && rawHtml.length > 200) {
+      const parsedFromClient = await parseHtmlForRecipe(rawHtml, 'Browser Relay');
+      if (parsedFromClient) {
+        return NextResponse.json(parsedFromClient, { status: 200 });
+      }
+    }
 
     if (!url) {
       return NextResponse.json({ error: 'נא להזין כתובת קישור תקינה.' }, { status: 400 });

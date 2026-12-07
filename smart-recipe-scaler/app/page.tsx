@@ -64,6 +64,42 @@ function buildUnifiedRecipeString(params: {
   return parts.join('\n\n');
 }
 
+// גיבוי חילוץ מתוך הדפדפן של המשתמש (עוקף חסימות IP של שרתים)
+async function fetchHtmlFromUserBrowser(targetUrl: string): Promise<string | null> {
+  const gateways = [
+    async () => {
+      const res = await fetch('https://api.allorigins.win/get?url=' + encodeURIComponent(targetUrl));
+      if (!res.ok) return null;
+      const json = await res.json();
+      return typeof json?.contents === 'string' && json.contents.length > 300 ? json.contents : null;
+    },
+    async () => {
+      const res = await fetch('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(targetUrl));
+      if (!res.ok) return null;
+      const txt = await res.text();
+      return txt && txt.length > 300 ? txt : null;
+    },
+    async () => {
+      const res = await fetch('https://corsproxy.io/?url=' + encodeURIComponent(targetUrl));
+      if (!res.ok) return null;
+      const txt = await res.text();
+      return txt && txt.length > 300 ? txt : null;
+    },
+  ];
+
+  for (const gw of gateways) {
+    try {
+      const html = await gw();
+      if (html && !/Just a moment.../i.test(html)) {
+        return html;
+      }
+    } catch {
+      // ממשיך לשער הבא
+    }
+  }
+  return null;
+}
+
 export default function Home() {
   const [darkMode, setDarkMode] = useState(false);
   const [cookingMode, setCookingMode] = useState(false);
@@ -403,23 +439,43 @@ export default function Home() {
     }
   };
 
-  // 1. חילוץ חכם מקישור (URL)
+    // 1. חילוץ חכם מקישור (URL) כולל גיבוי מתוך הדפדפן של המשתמש
   const handleExtractUrl = async () => {
-    if (!recipeUrl.trim()) {
+    const cleanUrl = recipeUrl.trim();
+    if (!cleanUrl) {
       setExtractFeedback({ type: 'error', message: 'נא להזין כתובת URL תקינה של מתכון.' });
       return;
     }
     setIsExtractingUrl(true);
     setExtractFeedback(null);
     try {
-      const res = await fetch('/api/extract-recipe', {
+      let res = await fetch('/api/extract-recipe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: recipeUrl.trim() }),
+        body: JSON.stringify({ url: cleanUrl }),
       });
-      const data = await res.json();
+      let data = await res.json();
+
+      // אם השרת נחסם ע"י חומת האש של האתר — מנסים שליפה דרך הדפדפן של המשתמש ושולחים לפיענוח
       if (!res.ok) {
-        setExtractFeedback({ type: 'error', message: data?.error || 'האתר חסם גישה ישירה. נסה להדביק את הטקסט.' });
+        const browserHtml = await fetchHtmlFromUserBrowser(cleanUrl);
+        if (browserHtml) {
+          res = await fetch('/api/extract-recipe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: cleanUrl, rawHtml: browserHtml }),
+          });
+          data = await res.json();
+        }
+      }
+
+      if (!res.ok) {
+        setExtractFeedback({
+          type: 'error',
+          message:
+            data?.error ||
+            'האתר חסם גישה אוטומטית. ניתן להעתיק את המתכון מהאתר ולהדביק בלשונית "הדבק טקסט / בלוג".',
+        });
       } else {
         const smartFallback = parseRecipeAndNotes(
           (data.title ? data.title + '\n' : '') +
