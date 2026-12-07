@@ -537,11 +537,11 @@ export function formatSecondsClock(totalSec: number): string {
 export function extractRecipeFromText(rawText: string): { ingredients: string[]; steps: string[] } {
   const lines = rawText
     .split(/\r?\n/)
-    .map((l) => l.replace(/^[•*\-–—]+\s*/, '').replace(/^\d+[.)]\s*/, '').trim())
+    .map((l) => l.replace(/^[•*\-–—▪▫]+\s*/, '').trim())
     .filter((l) => l.length > 1);
 
-  const ingredientHeaders = /^(מצרכים|מרכיבים|רכיבים|המצרכים|המרכיבים|ingredients?)\s*:?$/i;
-  const stepHeaders = /^(אופן ההכנה|הכנה|שלבי הכנה|הוראות הכנה|הוראות|instructions?|directions?|steps?|method)\s*:?$/i;
+  const ingredientHeaders = /^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|ingredients?)\s*:?\s*$/i;
+  const stepHeaders = /^(?:אופן ההכנה|הכנה|שלבי הכנה|הוראות הכנה|הוראות|instructions?|directions?|steps?|method)\s*:?\s*$/i;
   const fluffPatterns =
     /(השאירו תגובה|שתפו בתגובות|בתיאבון|שמור מתכון|הדפס מתכון|subscribe|cookie|privacy|all rights reserved)/i;
 
@@ -562,58 +562,79 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     'קופסאות',
     'צרור',
     'קורט',
+    'חצי',
+    'רבע',
+    'שליש',
     'pinch',
     'cloves?',
     'cans?',
     'packages?',
   ];
   const startsWithAmountOrUnit = new RegExp(
-    '^(\d+|[½⅓⅔¼¾⅛]|' + unitWords.join('|') + ')\b',
+    '^(?:\\d+|[½⅓⅔¼¾⅛]|' + unitWords.join('|') + ')(?:\\s|$|/)',
     'i'
   );
   const actionVerbRegex =
-    /(מחממים|מערבבים|מוסיפים|אופים|מבשלים|מטגנים|מקציפים|חותכים|קוצצים|מקררים|מכניסים|יוצקים|לשים|מרדדים|מתבלים|מגישים|preheat|mix|stir|add|bake|boil|fry|whisk|chop|slice|cool|pour|knead|simmer)/i;
+    /(?:^|\s)(?:מחממים|מערבבים|מוסיפים|אופים|מבשלים|מטגנים|מקציפים|חותכים|קוצצים|מקררים|מכניסים|יוצקים|לשים|מרדדים|מתבלים|מגישים|טורפים|מקפלים|משמנים|מניחים|מורחים|מסדרים|ממיסים|מעבירים|מרתיחים|מכסים|מסננים|שוטפים|preheat|mix|stir|add|bake|boil|fry|whisk|chop|slice|cool|pour|knead|simmer)(?=\s|[.,!?;:]|$)/i;
 
-  for (const line of lines) {
-    if (fluffPatterns.test(line)) continue;
+  for (const rawLine of lines) {
+    if (fluffPatterns.test(rawLine)) continue;
 
-    if (ingredientHeaders.test(line)) {
+    // תמיכה בכותרת משולבת באותה שורה (למשל "אופן ההכנה: 1. מחממים תנור...")
+    const inlineStepHeader = rawLine.match(
+      /^(?:אופן ההכנה|שלבי הכנה|הוראות הכנה|instructions?|directions?|steps?|method)\s*:\s*(.+)$/i
+    );
+    if (inlineStepHeader) {
+      section = 'steps';
+      const restStep = inlineStepHeader[1].replace(/^\d+[.)]\s*/, '').trim();
+      if (restStep.length > 2) steps.push(restStep);
+      continue;
+    }
+
+    const cleanNoNum = rawLine.replace(/^\d+[.)]\s*/, '').trim();
+
+    if (ingredientHeaders.test(cleanNoNum)) {
       section = 'ingredients';
       continue;
     }
-    if (stepHeaders.test(line)) {
+    if (stepHeaders.test(cleanNoNum)) {
       section = 'steps';
       continue;
     }
 
+    const isNumberedStep = /^\d+[.)]\s+/.test(rawLine) && (actionVerbRegex.test(cleanNoNum) || cleanNoNum.length > 22);
+    const hasCookingDetails =
+      actionVerbRegex.test(cleanNoNum) &&
+      (cleanNoNum.length >= 25 || /(?:מעלות|דקות|דקה|תנור|קערה|תבנית|סיר|מחבת|בלילה|תערובת|בצק)/.test(cleanNoNum));
+
     if (section === 'ingredients') {
-      if (line.length > 110 && actionVerbRegex.test(line)) {
+      if (isNumberedStep || hasCookingDetails) {
         section = 'steps';
-        steps.push(line);
+        steps.push(cleanNoNum);
       } else {
-        ingredients.push(line);
+        ingredients.push(cleanNoNum);
       }
       continue;
     }
 
     if (section === 'steps') {
-      if (line.length <= 55 && startsWithAmountOrUnit.test(line) && !actionVerbRegex.test(line)) {
-        ingredients.push(line);
+      if (cleanNoNum.length <= 50 && startsWithAmountOrUnit.test(cleanNoNum) && !actionVerbRegex.test(cleanNoNum) && !/^\d+[.)]\s+/.test(rawLine)) {
+        ingredients.push(cleanNoNum);
       } else {
-        steps.push(line);
+        steps.push(cleanNoNum);
       }
       continue;
     }
 
     const looksLikeIngredient =
-      line.length <= 75 &&
-      startsWithAmountOrUnit.test(line) &&
-      (!actionVerbRegex.test(line) || line.split(' ').length <= 6);
+      cleanNoNum.length <= 65 &&
+      startsWithAmountOrUnit.test(cleanNoNum) &&
+      !actionVerbRegex.test(cleanNoNum);
 
     if (looksLikeIngredient) {
-      ingredients.push(line);
-    } else if (line.length >= 25 && (actionVerbRegex.test(line) || /[.!]$/.test(line))) {
-      steps.push(line);
+      ingredients.push(cleanNoNum);
+    } else if (isNumberedStep || hasCookingDetails || (cleanNoNum.length >= 25 && actionVerbRegex.test(cleanNoNum))) {
+      steps.push(cleanNoNum);
     }
   }
 

@@ -254,10 +254,14 @@ export function aggregateGroceryList(recipes: SavedGroceryRecipe[]): {
 
   const buckets = new Map<string, Bucket>();
 
+  const stepVerbGuard =
+    /(?:מחממים|טורפים|מקפלים|מערבבים|אופים|מבשלים|מטגנים|מקציפים|מקררים|מכניסים|יוצקים|מרדדים|מתבלים|מגישים|משמנים|מעלות|דקות)\b/;
+
   for (const recipe of recipes) {
     for (const rawLine of recipe.ingredients) {
       const lineWithoutHint = rawLine.replace(/\(~[^)]+\)/g, '').trim();
       if (!lineWithoutHint) continue;
+      if (lineWithoutHint.length > 65 || stepVerbGuard.test(lineWithoutHint)) continue;
 
       const { amount, rest } = parseQuantityToken(lineWithoutHint);
       let unit = '';

@@ -275,13 +275,13 @@ export default function SmartRecipeScalerPage() {
   };
 
   useEffect(() => {
-    let wakeLock: { release: () => Promise<void> } | null = null;
+    let wakeLock: { released?: boolean; release: () => Promise<void> } | null = null;
 
     const requestWakeLock = async () => {
       if (cookingMode && typeof navigator !== 'undefined' && 'wakeLock' in navigator) {
         try {
           const nav = navigator as Navigator & {
-            wakeLock: { request: (type: string) => Promise<{ release: () => Promise<void> }> };
+            wakeLock: { request: (type: string) => Promise<{ released?: boolean; release: () => Promise<void> }> };
           };
           wakeLock = await nav.wakeLock.request('screen');
         } catch {
@@ -290,9 +290,17 @@ export default function SmartRecipeScalerPage() {
       }
     };
 
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && cookingMode) {
+        requestWakeLock();
+      }
+    };
+
     requestWakeLock();
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
       if (wakeLock) {
         wakeLock.release().catch(() => {});
       }
@@ -544,6 +552,9 @@ export default function SmartRecipeScalerPage() {
     if (steps.length > 0) {
       setRawSteps(steps.join('\n'));
     }
+    setRawEquipment(equipment.length > 0 ? equipment.join('\n') : '');
+    setCheckedEquipment({});
+    setRawNotes(notes.length > 0 ? notes.join('\n') : '');
     setCheckedItems({});
     setGlobalUnit('original');
     setIngredientUnitOverrides({});
@@ -847,7 +858,7 @@ export default function SmartRecipeScalerPage() {
     <main
       dir="rtl"
       className={
-        'min-h-screen p-4 md:p-8 font-sans transition-colors ' +
+        'min-h-screen overflow-x-hidden p-3 sm:p-4 md:p-8 font-sans transition-colors ' +
         (darkMode ? 'bg-slate-950 text-slate-100' : 'bg-stone-50 text-stone-900')
       }
     >
@@ -1297,7 +1308,7 @@ export default function SmartRecipeScalerPage() {
 
             <section
               className={
-                'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 p-6 rounded-2xl shadow-sm border ' +
+                'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 p-4 sm:p-6 rounded-2xl shadow-sm border min-w-0 ' +
                 surfaceClass
               }
             >
@@ -1489,9 +1500,9 @@ export default function SmartRecipeScalerPage() {
               </div>
             </section>
 
-            <div className={'grid grid-cols-1 gap-6 ' + (cookingMode ? '' : 'lg:grid-cols-2')}>
+            <div className={'grid grid-cols-1 gap-6 min-w-0 ' + (cookingMode ? '' : 'lg:grid-cols-2')}>
               {!cookingMode && (
-                <section className={'space-y-4 p-6 rounded-2xl shadow-sm border ' + surfaceClass}>
+                <section className={'space-y-4 p-4 sm:p-6 rounded-2xl shadow-sm border min-w-0 overflow-hidden ' + surfaceClass}>
                   <div>
                     <div className="flex justify-between items-center mb-2">
                       <h2 className="font-bold text-lg">1. מצרכים (עריכה ידנית או מחולצים)</h2>
@@ -1557,13 +1568,13 @@ export default function SmartRecipeScalerPage() {
                 </section>
               )}
 
-              <section className={'space-y-6 p-6 rounded-2xl shadow-sm border ' + surfaceClass}>
+              <section className={'space-y-6 p-4 sm:p-6 rounded-2xl shadow-sm border min-w-0 overflow-hidden ' + surfaceClass}>
                 <div>
                   <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
                     <h2 className="font-bold text-lg">
                       מצרכים מותאמים ({targetServings} מנות)
                     </h2>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={handleShareWhatsApp}
@@ -1640,7 +1651,7 @@ export default function SmartRecipeScalerPage() {
                           }
                         >
                           <div className="flex items-center justify-between gap-3">
-                            <div className="font-medium text-base">{item.convertedText}</div>
+                            <div className="font-medium text-base break-words min-w-0 flex-1">{item.convertedText}</div>
                             <IngredientUnitSelect
                               value={item.activeUnit}
                               isOverridden={isOverridden}
@@ -1789,7 +1800,7 @@ export default function SmartRecipeScalerPage() {
                                 {step.stepNumber}
                               </span>
                               <span
-                                className={'text-sm leading-relaxed ' + (isChecked ? 'line-through' : '')}
+                                className={'text-sm leading-relaxed break-words min-w-0 ' + (isChecked ? 'line-through' : '')}
                               >
                                 {step.displayText}
                               </span>
@@ -1896,10 +1907,7 @@ export default function SmartRecipeScalerPage() {
         }
         onClearAllRecipes={() => setGroceryRecipes([])}
       />
-
-      <SyncBackupBar darkMode={darkMode} />
-
-      <CloudSyncManager darkMode={darkMode} />
+<CloudSyncManager darkMode={darkMode} />
 </main>
   );
 }

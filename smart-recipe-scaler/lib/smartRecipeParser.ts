@@ -22,7 +22,10 @@ const UNIT_WORDS =
   '(?:כוסות|כוס|כפות|כף|כפיות|כפית|גרם|ג׳|ג\'|קילו|ק"ג|קג|מ"ל|מל|ליטר|חבילות|חבילה|חב׳|שקיות|שקית|קופסאות|קופסת|קופסה|פחיות|פחית|יחידות|יחידה|יח׳|פרוסות|פרוסה|שיני|שיניים|שן|ענפי|ענף|צרור|קורט|חופן|גביעי|גביע|מיכל|מיכלי|קוביות|מקלות)';
 
 const NUMBER_WORDS =
-  '(?:\\d+(?:[.,/]\\d+)?|חצי|רבע|שליש|שני|שתי|שלוש|שלושה|ארבע|ארבעה|חמש|חמישה|שש|שישה|שבע|שבעה|שמונה|תשע|תשעה|עשר|עשרה)';
+  '(?:\\d+(?:[.,/]\\d+)?|[½⅓⅔¼¾⅛]|חצי|רבע|שליש|שני|שתי|שלוש|שלושה|ארבע|ארבעה|חמש|חמישה|שש|שישה|שבע|שבעה|שמונה|תשע|תשעה|עשר|עשרה)';
+
+const STANDALONE_EQUIPMENT_RE =
+  /^(?:תבנית|סיר|מחבת|קערה|קערת|מטרפה|לקקן|מערוך|פומפייה|מסננת|קרש\s+חיתוך|מיקסר|בלנדר|מעבד\s+מזון|נייר\s+אפייה|רדיד\s+אלומיניום)(?:\s+[א-ת0-9*xX×"'-]+){0,5}$/i;
 
 export function cleanOcrNoise(rawText: string): string {
   const lines = rawText
@@ -30,21 +33,16 @@ export function cleanOcrNoise(rawText: string): string {
     .split('\n')
     .map((line) =>
       line
-        // הסרת שעות, אחוזי סוללה וסימני ג'יבריש מ-OCR
         .replace(/\b\d{1,2}:\d{2}\b/g, ' ')
         .replace(/\b\d{1,3}%\b/g, ' ')
-        .replace(/[|¦~_=^<>«»•●▪▫■□◆◇★☆♦♣♠♥❤🙈😍😋🤤👌👍🙏🔥✨\\]/g, ' ')
-        // תיקון ספרות שנדבקו לאותיות בעברית (אש7 -> אש, כפ1ת -> כפית, ל- -> ל)
+        .replace(/[|¦~_=^<>«»●▪▫■□◆◇★☆♦♣♠♥❤🙈😍😋🤤👌👍🙏🔥✨\\]/g, ' ')
         .replace(/([א-ת]{2,})7(?=\s|$|[.,])/g, '$1')
         .replace(/([א-ת])1([א-ת])/g, '$1י$2')
         .replace(/([א-ת])0([א-ת])/g, '$1ס$2')
         .replace(/\bרקלוודא\b/g, 'רק לוודא')
         .replace(/\bתפוא\b/g, 'תפו"א')
-        // מחיקת רצפי אותיות לטיניות קצרים (ג'יבריש כמו Bn, AE, an) כשיש עברית בשורה
         .replace(/(?:^|\s)[a-zA-Z]{1,4}:?(?=\s|$)/g, ' ')
-        // ניקוי נקודות ומקפים מיותרים בסוף מילה
         .replace(/([א-ת])\.([א-ת])/g, '$1 $2')
-        .replace(/\s+[-–+]\s+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
     )
@@ -53,7 +51,6 @@ export function cleanOcrNoise(rawText: string): string {
       const hebrewChars = (line.match(/[א-ת]/g) || []).length;
       const digits = (line.match(/\d/g) || []).length;
       if (hebrewChars < 2 && digits === 0) return false;
-      // סינון כותרת כללית של סטורי ("מתכון לפרגיות תפוא משישי")
       if (/^מתכון\s+ל[א-ת\s"']{2,35}$/.test(line) && !/\d/.test(line)) return false;
       return true;
     });
@@ -65,6 +62,17 @@ function isNoteText(text: string): boolean {
   const t = text.trim();
   if (t.length < 7) return false;
   return NOTE_PATTERNS.some((re) => re.test(t));
+}
+
+function looksLikeStructuredItemLine(line: string): boolean {
+  const clean = line.replace(/^[•*\-–—]+\s*/, '').trim();
+  if (!clean) return false;
+  if (/^(?:\d+[.)]|[-*•])\s*/.test(line)) return true;
+  if (new RegExp('^' + NUMBER_WORDS + '(?:\\s|$|/)', 'i').test(clean)) return true;
+  if (new RegExp('^' + UNIT_WORDS + '(?:\\s|$)', 'i').test(clean)) return true;
+  if (STANDALONE_EQUIPMENT_RE.test(clean)) return true;
+  if (/^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|אופן ההכנה|שלבי הכנה|הוראות הכנה)\s*:?/i.test(clean)) return true;
+  return false;
 }
 
 function mergeStoryLines(lines: string[]): string[] {
@@ -80,13 +88,22 @@ function mergeStoryLines(lines: string[]): string[] {
 
     const prev = merged[merged.length - 1];
     const prevEndsPunct = /[.!?]$/.test(prev);
-    const prevIsHeader = /:$/.test(prev) && prev.length <= 35;
+    const prevIsHeader = /:$/.test(prev) && prev.length <= 40;
+    const prevIsStructured = looksLikeStructuredItemLine(prev);
+    const currIsStructured = looksLikeStructuredItemLine(line);
     const currStartsAction =
-      /^(?:\d+[.)]|[-*•]|להוסיף|מוסיפים|לערבב|מערבבים|לטגן|מטגנים|לבשל|מבשלים|לאפות|אופים|אפשר|ניתן|רק\s+לוודא|לא\s+צריך|לא\s+צריכים|הערה|טיפ|אני\s+שמתי|במקום)\b/.test(
+      /^(?:להוסיף|מוסיפים|לערבב|מערבבים|לטגן|מטגנים|לבשל|מבשלים|לאפות|אופים|מחממים|טורפים|מקפלים|אפשר|ניתן|רק\s+לוודא|לא\s+צריך|לא\s+צריכים|הערה|טיפ|אני\s+שמתי|במקום)\b/.test(
         line
       );
 
-    if (!prevEndsPunct && !prevIsHeader && !currStartsAction && !isNoteText(prev)) {
+    if (
+      !prevEndsPunct &&
+      !prevIsHeader &&
+      !prevIsStructured &&
+      !currIsStructured &&
+      !currStartsAction &&
+      !isNoteText(prev)
+    ) {
       merged[merged.length - 1] = prev + ' ' + line;
     } else {
       merged.push(line);
@@ -98,7 +115,10 @@ function mergeStoryLines(lines: string[]): string[] {
 function splitIntoSentences(lines: string[]): string[] {
   const out: string[] = [];
   for (const line of lines) {
-    // פיצול גם לפי נקודה וגם לפני ביטויי הערה שמתחילים באמצע משפט
+    if (looksLikeStructuredItemLine(line)) {
+      out.push(line);
+      continue;
+    }
     const parts = line
       .split(/(?<=[.!?])\s+|(?=\b(?:אפשר\s+להוסיף|אפשר\s+להחליף|אני\s+שמתי|במקום\s+[א-ת]+\s+אפשר|לא\s+צריכים?\s+להיות|רק\s+לוודא)\b)/)
       .map((s) => s.trim())
@@ -194,7 +214,6 @@ function extractIngredientsFromProse(sentences: string[]): string[] {
   return found;
 }
 
-
 export function extractEquipmentFromText(text: string): string[] {
   const found: string[] = [];
   const seen = new Set<string>();
@@ -204,7 +223,7 @@ export function extractEquipmentFromText(text: string): string[] {
     { regex: /\bסיר\b/g, fallbackLabel: 'סיר' },
     { regex: /\b(מחבת\s+(?:רחבה|גדולה|פסים|נון-סטיק|עמוקה))\b/g },
     { regex: /\bמחבת\b/g, fallbackLabel: 'מחבת' },
-    { regex: /\b(תבנית\s+(?:אפייה|אינגליש\s+קייק|עגולה|מלבנית|מרובעת|תנור|שקעים|קפיצית)(?:\s+\d+)?)/g },
+    { regex: /\b(תבנית\s+(?:אפייה|אינגליש\s+קייק|עגולה|מלבנית|מרובעת|תנור|שקעים|קפיצית)?(?:\s*\d+\s*[*xX×]\s*\d+|\s+\d+)?)/g },
     { regex: /\bתבנית\b/g, fallbackLabel: 'תבנית אפייה' },
     { regex: /\b(קערת\s+(?:ערבוב|מיקסר|הגשה))\b/g },
     { regex: /\bקערה\b/g, fallbackLabel: 'קערה' },
@@ -226,9 +245,8 @@ export function extractEquipmentFromText(text: string): string[] {
     let m: RegExpExecArray | null;
     p.regex.lastIndex = 0;
     while ((m = p.regex.exec(text)) !== null) {
-      const label = (p.fallbackLabel || m[1] || m[0]).trim();
+      const label = (p.fallbackLabel || m[1] || m[0]).replace(/\s+/g, ' ').trim();
       if (!seen.has(label)) {
-        // אם כבר קיים "סיר רחב ושטוח", לא נוסיף גם "סיר" כללי
         const hasMoreSpecific = Array.from(seen).some((existing) => existing.startsWith(label + ' '));
         if (!hasMoreSpecific) {
           seen.add(label);
@@ -278,13 +296,30 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     }
   }
 
+  // הפרדת שורות כלים/תבניות עצמאיות (למשל "תבנית 20*24") מרשימת המצרכים לכלים וציוד
+  const standaloneTools: string[] = [];
+  ingredients = ingredients.filter((ing) => {
+    const cleanIng = ing.replace(/^[•*\-–—]+\s*/, '').trim();
+    if (STANDALONE_EQUIPMENT_RE.test(cleanIng)) {
+      if (!standaloneTools.includes(cleanIng)) standaloneTools.push(cleanIng);
+      return false;
+    }
+    return true;
+  });
+
   if (steps.length === 0 && recipeSentences.length > 0) {
     steps = recipeSentences
       .map((s) => s.replace(/^\d+[.)]\s*/, '').trim())
-      .filter((s) => s.length >= 4);
+      .filter((s) => s.length >= 4 && !ingredients.includes(s));
   }
 
-  const equipment = extractEquipmentFromText(recipeSentences.join('\n'));
+  const detectedEquip = extractEquipmentFromText(recipeSentences.join('\n'));
+  const equipment = [...standaloneTools];
+  for (const eq of detectedEquip) {
+    if (!equipment.some((existing) => existing === eq || existing.startsWith(eq + ' '))) {
+      equipment.push(eq);
+    }
+  }
 
   return {
     ingredients,

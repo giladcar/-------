@@ -309,7 +309,7 @@ export function extractEquipmentFromText(text: string): string[] {
   }
 }
 
-// 3. עדכון components/RecipeScreenshotsImporter.tsx להעברת רשימת הכלים מה-AI
+// 3. עדכון components/RecipeScreenshotsImporter.tsx להע ברת רשימת  הכלים מה-AI
 if (fs.existsSync(importerPath)) {
   fs.writeFileSync(importerPath + '.bak', fs.readFileSync(importerPath, 'utf8'), 'utf8');
   let importerCode = fs.readFileSync(importerPath, 'utf8');
