@@ -9,9 +9,26 @@ import {
   pullCloudState,
   pushCloudState,
 } from '@/lib/supabaseSync';
+import {
+  isFirebaseConfigured,
+  saveLocalFirebaseConfig,
+  clearLocalFirebaseConfig,
+  subscribeToFirebaseSyncSpace,
+  pushToFirebaseSyncSpace,
+} from '@/lib/firebaseSync';
 
 interface CloudSyncManagerProps {
   darkMode: boolean;
+}
+
+interface WakeLockSentinelLike {
+  released: boolean;
+  release: () => Promise<void>;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
 const DEFAULT_CLOUD_SYNC_KEY = 'gilad-recipes-auto-sync';
@@ -21,6 +38,7 @@ const META_KEYS = new Set([
   SYNC_KEY_STORAGE,
   'smart_recipe_cloud_device_id',
   LAST_TS_STORAGE,
+  'smart_recipe_firebase_config_json',
 ]);
 
 function normalizeEntries(raw: Record<string, string> | null | undefined): Record<string, string> {
@@ -38,29 +56,110 @@ function normalizeEntries(raw: Record<string, string> | null | undefined): Recor
 }
 
 export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
-  const [configured, setConfigured] = useState<boolean>(() => isSupabaseConfigured());
-  const [checkingConfig, setCheckingConfig] = useState<boolean>(true);
+  const [firebaseReady, setFirebaseReady] = useState<boolean>(() => isFirebaseConfigured());
+  const [supabaseReady, setSupabaseReady] = useState<boolean>(() => isSupabaseConfigured());
   const [activeSyncKey, setActiveSyncKey] = useState<string>(DEFAULT_CLOUD_SYNC_KEY);
   const [inputKey, setInputKey] = useState<string>(DEFAULT_CLOUD_SYNC_KEY);
+  const [fbConfigJsonInput, setFbConfigJsonInput] = useState<string>('');
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [statusNote, setStatusNote] = useState<string>('');
 
+  // מצב בישול: מניעת כיבוי מסך אוטומטית (Screen Wake Lock API)
+  const [cookModeActive, setCookModeActive] = useState<boolean>(false);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+
+  // מצב רשת והתקנת PWA (Offline Support)
+  const [isOffline, setIsOffline] = useState<boolean>(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
   const isApplyingRemoteRef = useRef<boolean>(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastAppliedTsRef = useRef<string>('');
+  const lastAppliedVersionRef = useRef<string>('');
   const lastPushedSnapshotRef = useRef<string>('');
   const didInitialAutoSyncRef = useRef<boolean>(false);
 
-  const ensureConfig = useCallback(async (): Promise<boolean> => {
-    const resolved = await resolveSupabaseConfig();
-    const ok = Boolean(resolved.url && resolved.anonKey);
-    setConfigured(ok);
-    setCheckingConfig(false);
-    return ok;
+  // רישום Service Worker + Web App Manifest + האזנה למצב Offline
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    if (!document.querySelector('link[rel="manifest"]')) {
+      const link = document.createElement('link');
+      link.rel = 'manifest';
+      link.href = '/manifest.json';
+      document.head.appendChild(link);
+    }
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
+    setIsOffline(!navigator.onLine);
+    const goOnline = () => setIsOffline(false);
+    const goOffline = () => setIsOffline(true);
+
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+    };
   }, []);
 
-  const applyRemoteEntriesLive = useCallback((remotePayload: Record<string, string>, remoteTs: string) => {
+  // ניהול Screen Wake Lock API בזמן מצב בישול
+  const requestScreenWakeLock = useCallback(async () => {
+    if (typeof navigator === 'undefined') return false;
+    const navWithWakeLock = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
+    };
+    if (!navWithWakeLock.wakeLock) return false;
+    try {
+      wakeLockRef.current = await navWithWakeLock.wakeLock.request('screen');
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const toggleCookMode = async () => {
+    if (cookModeActive) {
+      setCookModeActive(false);
+      if (wakeLockRef.current && !wakeLockRef.current.released) {
+        await wakeLockRef.current.release().catch(() => {});
+      }
+      wakeLockRef.current = null;
+      return;
+    }
+
+    const locked = await requestScreenWakeLock();
+    setCookModeActive(true);
+    if (!locked) {
+      setStatusNote('הדפדפן או המכשיר מגבילים נעילת מסך אוטומטית, אך מצב הבישול הופעל.');
+    }
+  };
+
+  useEffect(() => {
+    if (!cookModeActive) return;
+    const handleVisibilityWake = () => {
+      if (document.visibilityState === 'visible') {
+        requestScreenWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityWake);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityWake);
+    };
+  }, [cookModeActive, requestScreenWakeLock]);
+
+  const applyRemoteEntriesLive = useCallback((remotePayload: Record<string, string>, versionTag: string) => {
     if (typeof window === 'undefined') return;
     isApplyingRemoteRef.current = true;
     try {
@@ -92,16 +191,16 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         }
       }
 
-      if (remoteTs) {
-        window.localStorage.setItem(LAST_TS_STORAGE, remoteTs);
-        lastAppliedTsRef.current = remoteTs;
+      if (versionTag) {
+        window.localStorage.setItem(LAST_TS_STORAGE, versionTag);
+        lastAppliedVersionRef.current = versionTag;
       }
       lastPushedSnapshotRef.current = JSON.stringify(cleanRemote);
 
       if (changedKeys.length > 0) {
         window.dispatchEvent(
           new CustomEvent('smart-recipe-cloud-updated', {
-            detail: { payload: cleanRemote, updatedAt: remoteTs, changedKeys },
+            detail: { payload: cleanRemote, updatedAt: versionTag, changedKeys },
           })
         );
         window.dispatchEvent(new Event('local-storage'));
@@ -120,10 +219,13 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
     }
   }, []);
 
-  const syncDownFromCloud = useCallback(
-    async (keyToUse: string, isInitialConnect = false) => {
-      const ok = await ensureConfig();
+  const syncWithFallbackSupabase = useCallback(
+    async (keyToUse: string, isInitial = false) => {
+      const resolved = await resolveSupabaseConfig();
+      const ok = Boolean(resolved.url && resolved.anonKey);
+      setSupabaseReady(ok);
       if (!ok || !keyToUse) return;
+
       try {
         const remote = await pullCloudState(keyToUse);
         const deviceId = getOrCreateDeviceId();
@@ -136,7 +238,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
             lastPushedSnapshotRef.current = localSnapshot;
             if (saved.updated_at) {
               window.localStorage.setItem(LAST_TS_STORAGE, saved.updated_at);
-              lastAppliedTsRef.current = saved.updated_at;
+              lastAppliedVersionRef.current = saved.updated_at;
             }
           }
           setSyncStatus('synced');
@@ -146,65 +248,67 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
         const remoteClean = normalizeEntries(remote.payload);
         const remoteSnapshot = JSON.stringify(remoteClean);
         const remoteTs = remote.updated_at || '';
-        const knownTs = lastAppliedTsRef.current || window.localStorage.getItem(LAST_TS_STORAGE) || '';
 
         if (remote.updated_by === deviceId && remoteSnapshot === localSnapshot) {
-          if (remoteTs) {
-            window.localStorage.setItem(LAST_TS_STORAGE, remoteTs);
-            lastAppliedTsRef.current = remoteTs;
-          }
           setSyncStatus('synced');
           return;
         }
 
-        if (remoteSnapshot !== localSnapshot && (isInitialConnect || remoteTs !== knownTs)) {
+        if (remoteSnapshot !== localSnapshot && (isInitial || remoteTs !== lastAppliedVersionRef.current)) {
           applyRemoteEntriesLive(remoteClean, remoteTs);
-        } else if (remoteTs) {
-          window.localStorage.setItem(LAST_TS_STORAGE, remoteTs);
-          lastAppliedTsRef.current = remoteTs;
         }
-
         setSyncStatus('synced');
       } catch (err) {
         setSyncStatus('error');
-        setStatusNote(err instanceof Error ? err.message : 'שגיאת סנכרון מול הענן');
+        setStatusNote(err instanceof Error ? err.message : 'שגיאת סנכרון');
       }
     },
-    [ensureConfig, applyRemoteEntriesLive]
+    [applyRemoteEntriesLive]
   );
 
-  const scheduleUploadToCloud = useCallback(
+  const scheduleCloudUpload = useCallback(
     (keyToUse: string) => {
       if (!keyToUse || isApplyingRemoteRef.current) return;
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
 
       setSyncStatus('syncing');
       debounceTimerRef.current = setTimeout(async () => {
-        const ok = await ensureConfig();
-        if (!ok) return;
-        try {
-          const entries = normalizeEntries(collectSyncableEntries());
-          const snapshot = JSON.stringify(entries);
-          if (snapshot === lastPushedSnapshotRef.current) {
-            setSyncStatus('synced');
-            return;
-          }
-          const deviceId = getOrCreateDeviceId();
-          const saved = await pushCloudState(keyToUse, entries, deviceId);
-          lastPushedSnapshotRef.current = snapshot;
-          if (saved.updated_at) {
-            window.localStorage.setItem(LAST_TS_STORAGE, saved.updated_at);
-            lastAppliedTsRef.current = saved.updated_at;
-          }
+        const entries = normalizeEntries(collectSyncableEntries());
+        const snapshot = JSON.stringify(entries);
+        if (snapshot === lastPushedSnapshotRef.current) {
           setSyncStatus('synced');
-          setStatusNote('');
+          return;
+        }
+
+        const deviceId = getOrCreateDeviceId();
+        try {
+          if (isFirebaseConfigured()) {
+            const versionMs = await pushToFirebaseSyncSpace(keyToUse, entries, deviceId);
+            lastPushedSnapshotRef.current = snapshot;
+            lastAppliedVersionRef.current = String(versionMs);
+            window.localStorage.setItem(LAST_TS_STORAGE, String(versionMs));
+            setSyncStatus('synced');
+            setStatusNote('');
+          } else {
+            const resolved = await resolveSupabaseConfig();
+            if (resolved.url && resolved.anonKey) {
+              const saved = await pushCloudState(keyToUse, entries, deviceId);
+              lastPushedSnapshotRef.current = snapshot;
+              if (saved.updated_at) {
+                lastAppliedVersionRef.current = saved.updated_at;
+                window.localStorage.setItem(LAST_TS_STORAGE, saved.updated_at);
+              }
+              setSyncStatus('synced');
+              setStatusNote('');
+            }
+          }
         } catch (err) {
           setSyncStatus('error');
           setStatusNote(err instanceof Error ? err.message : 'שגיאה בשמירה לענן');
         }
-      }, 450);
+      }, 350);
     },
-    [ensureConfig]
+    []
   );
 
   useEffect(() => {
@@ -215,22 +319,17 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
     const resolvedKey = savedKey || DEFAULT_CLOUD_SYNC_KEY;
     window.localStorage.setItem(SYNC_KEY_STORAGE, resolvedKey);
 
-    const savedTs = window.localStorage.getItem(LAST_TS_STORAGE) || '';
-    lastAppliedTsRef.current = savedTs;
+    lastAppliedVersionRef.current = window.localStorage.getItem(LAST_TS_STORAGE) || '';
     lastPushedSnapshotRef.current = JSON.stringify(normalizeEntries(collectSyncableEntries()));
 
     setActiveSyncKey(resolvedKey);
     setInputKey(resolvedKey);
+    setFirebaseReady(isFirebaseConfigured());
+  }, []);
 
-    ensureConfig().then((ok) => {
-      if (ok) {
-        syncDownFromCloud(resolvedKey, true);
-      }
-    });
-  }, [ensureConfig, syncDownFromCloud]);
-
+  // מאזין Firebase Firestore בזמן אמת (onSnapshot) או גיבוי Supabase
   useEffect(() => {
-    if (typeof window === 'undefined' || !configured || !activeSyncKey) return;
+    if (typeof window === 'undefined' || !activeSyncKey) return;
 
     const origSetItem = window.localStorage.setItem.bind(window.localStorage);
     const origRemoveItem = window.localStorage.removeItem.bind(window.localStorage);
@@ -238,67 +337,146 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
     window.localStorage.setItem = (key: string, value: string) => {
       origSetItem(key, value);
       if (!META_KEYS.has(key) && !isApplyingRemoteRef.current) {
-        scheduleUploadToCloud(activeSyncKey);
+        scheduleCloudUpload(activeSyncKey);
       }
     };
 
     window.localStorage.removeItem = (key: string) => {
       origRemoveItem(key);
       if (!META_KEYS.has(key) && !isApplyingRemoteRef.current) {
-        scheduleUploadToCloud(activeSyncKey);
+        scheduleCloudUpload(activeSyncKey);
       }
     };
 
-    const intervalId = setInterval(() => {
-      syncDownFromCloud(activeSyncKey, false);
-    }, 3500);
+    let unsubscribeFirebase: (() => void) | null = null;
+    let fallbackInterval: ReturnType<typeof setInterval> | null = null;
 
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        syncDownFromCloud(activeSyncKey, false);
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
+    if (firebaseReady) {
+      setSyncStatus('syncing');
+      unsubscribeFirebase = subscribeToFirebaseSyncSpace(
+        activeSyncKey,
+        async (remoteDoc) => {
+          const deviceId = getOrCreateDeviceId();
+          const localClean = normalizeEntries(collectSyncableEntries());
+          const localSnapshot = JSON.stringify(localClean);
+
+          if (!remoteDoc) {
+            if (Object.keys(localClean).length > 0) {
+              const ts = await pushToFirebaseSyncSpace(activeSyncKey, localClean, deviceId);
+              lastPushedSnapshotRef.current = localSnapshot;
+              lastAppliedVersionRef.current = String(ts);
+            }
+            setSyncStatus('synced');
+            return;
+          }
+
+          const remoteClean = normalizeEntries(remoteDoc.payload);
+          const remoteSnapshot = JSON.stringify(remoteClean);
+
+          if (remoteDoc.updatedBy === deviceId && remoteSnapshot === localSnapshot) {
+            setSyncStatus('synced');
+            return;
+          }
+
+          if (remoteSnapshot !== localSnapshot) {
+            applyRemoteEntriesLive(remoteClean, String(remoteDoc.updatedAtMs));
+          }
+          setSyncStatus('synced');
+        },
+        (err) => {
+          setSyncStatus('error');
+          setStatusNote(err.message);
+        }
+      );
+    } else {
+      syncWithFallbackSupabase(activeSyncKey, true);
+      fallbackInterval = setInterval(() => {
+        syncWithFallbackSupabase(activeSyncKey, false);
+      }, 4000);
+    }
 
     return () => {
       window.localStorage.setItem = origSetItem;
       window.localStorage.removeItem = origRemoveItem;
-      clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', handleVisibility);
+      if (unsubscribeFirebase) unsubscribeFirebase();
+      if (fallbackInterval) clearInterval(fallbackInterval);
     };
-  }, [configured, activeSyncKey, scheduleUploadToCloud, syncDownFromCloud]);
+  }, [firebaseReady, activeSyncKey, scheduleCloudUpload, applyRemoteEntriesLive, syncWithFallbackSupabase]);
 
-  const handleConnectKey = async (e: React.FormEvent) => {
+  const handleSaveFirebaseJson = (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const cleaned = fbConfigJsonInput.trim();
+      const parsed = JSON.parse(cleaned);
+      if (!parsed.apiKey || !parsed.projectId || !parsed.appId) {
+        setStatusNote('האובייקט חייב לכלול apiKey, projectId ו-appId.');
+        return;
+      }
+      saveLocalFirebaseConfig(parsed);
+      setFirebaseReady(true);
+      setStatusNote('✅ הגדרות Firebase נשמרו והסנכרון בזמן אמת הופעל!');
+      setFbConfigJsonInput('');
+    } catch {
+      setStatusNote('פורמט JSON לא תקין. הדבק את אובייקט ההגדרות של Firebase במבנה JSON תקני.');
+    }
+  };
+
+  const handleConnectKey = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = inputKey.trim().toLowerCase() || DEFAULT_CLOUD_SYNC_KEY;
     window.localStorage.setItem(SYNC_KEY_STORAGE, clean);
     window.localStorage.removeItem(LAST_TS_STORAGE);
-    lastAppliedTsRef.current = '';
+    lastAppliedVersionRef.current = '';
     setActiveSyncKey(clean);
-    setSyncStatus('syncing');
-    setStatusNote('מסנכרן נתונים מול הענן...');
-    await syncDownFromCloud(clean, true);
+    setStatusNote('מרחב הסנכרון עודכן ל-' + clean);
   };
 
-  const handleResetToDefault = async () => {
-    window.localStorage.setItem(SYNC_KEY_STORAGE, DEFAULT_CLOUD_SYNC_KEY);
-    window.localStorage.removeItem(LAST_TS_STORAGE);
-    lastAppliedTsRef.current = '';
-    setInputKey(DEFAULT_CLOUD_SYNC_KEY);
-    setActiveSyncKey(DEFAULT_CLOUD_SYNC_KEY);
-    setSyncStatus('syncing');
-    setStatusNote('מחזיר לחיבור אוטומטי לכל המכשירים...');
-    await syncDownFromCloud(DEFAULT_CLOUD_SYNC_KEY, true);
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
   };
 
   return (
     <div dir="rtl" className="max-w-6xl mx-auto px-4 pt-3 pb-1 flex flex-wrap items-center justify-end gap-2">
+      {isOffline && (
+        <span className="px-3 py-1.5 rounded-xl text-xs font-bold border border-amber-500/50 bg-amber-500/15 text-amber-400">
+          📴 מצב ללא אינטרנט (Offline) — המתכונים זמינים מהמטמון
+        </span>
+      )}
+
+      {installPrompt && (
+        <button
+          type="button"
+          onClick={handleInstallApp}
+          className="px-3 py-1.5 rounded-xl text-xs font-bold border border-sky-500/50 bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 transition cursor-pointer"
+        >
+          📲 התקן כאפליקציה
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={toggleCookMode}
+        title="מונע כיבוי מסך אוטומטי בזמן בישול במטבח"
+        className={
+          'px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ' +
+          (cookModeActive
+            ? 'bg-amber-500 border-amber-400 text-slate-950 shadow-sm'
+            : darkMode
+            ? 'bg-slate-800/80 border-slate-700 text-slate-200 hover:bg-slate-700'
+            : 'bg-stone-100 border-stone-300 text-stone-800 hover:bg-stone-200')
+        }
+      >
+        <span>{cookModeActive ? '🔆 מצב בישול פעיל (מסך דולק)' : '👨‍🍳 מצב בישול'}</span>
+      </button>
+
       <button
         type="button"
         onClick={() => {
           setStatusNote('');
           setIsModalOpen(true);
-          ensureConfig();
         }}
         className={
           'px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-2 ' +
@@ -336,7 +514,11 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
               <div>
                 <h3 className="font-bold text-base">🔄 סנכרון וגיבוי בין מכשירים</h3>
                 <p className={'text-xs ' + (darkMode ? 'text-slate-400' : 'text-stone-500')}>
-                  העדכונים עוברים בזמן אמת בין המכשירים ללא רענון דף
+                  {firebaseReady
+                    ? '🔥 מחובר ל-Firebase Firestore בזמן אמת (ללא רענון דף)'
+                    : supabaseReady
+                    ? '☁️ פועל כרגע על גיבוי Supabase (ניתן לחבר Firebase למטה)'
+                    : 'הזן הגדרות Firebase Firestore לסנכרון חי בין מכשירים'}
                 </p>
               </div>
               <button
@@ -348,51 +530,71 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
               </button>
             </div>
 
-            {checkingConfig && !configured ? (
-              <div className="p-3 rounded-xl text-xs font-semibold opacity-75">
-                בודק הגדרות חיבור ל-Supabase מול השרת...
-              </div>
-            ) : !configured ? (
-              <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-500 text-xs space-y-1">
-                <div className="font-bold">חסרים משתני סביבה של Supabase:</div>
-                <div>
-                  הגדר ב-<code>.env.local</code> וב-Vercel את המשתנים <code>SUPABASE_URL</code> ו-<code>SUPABASE_KEY</code> ובצע Redeploy.
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handleConnectKey} className="space-y-3">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold">מרחב סנכרון פעיל:</label>
-                    <button
-                      type="button"
-                      onClick={handleResetToDefault}
-                      className="text-xs text-sky-500 hover:underline font-semibold cursor-pointer"
-                    >
-                      אפס לברירת מחדל אוטומטית
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    dir="ltr"
-                    value={inputKey}
-                    onChange={(e) => setInputKey(e.target.value)}
-                    className={
-                      'w-full px-3 py-2 rounded-xl border text-sm font-mono focus:outline-none ' +
-                      (darkMode
-                        ? 'bg-slate-800 border-slate-700 text-white'
-                        : 'bg-stone-50 border-stone-300 text-stone-900')
-                    }
-                  />
-                </div>
-
+            <form onSubmit={handleConnectKey} className="space-y-2">
+              <label className="text-xs font-bold block">מרחב סנכרון משותף לכל המכשירים:</label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={inputKey}
+                  onChange={(e) => setInputKey(e.target.value)}
+                  className={
+                    'flex-1 px-3 py-2 rounded-xl border text-sm font-mono focus:outline-none ' +
+                    (darkMode
+                      ? 'bg-slate-800 border-slate-700 text-white'
+                      : 'bg-stone-50 border-stone-300 text-stone-900')
+                  }
+                />
                 <button
                   type="submit"
-                  className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
                 >
-                  🔄 סנכרן עכשיו
+                  חבר
+                </button>
+              </div>
+            </form>
+
+            {!firebaseReady && (
+              <form onSubmit={handleSaveFirebaseJson} className="space-y-2 pt-2 border-t border-slate-700/30">
+                <label className="text-xs font-bold block">
+                  הדבקת הגדרות Firebase (JSON) לחיבור מיידי:
+                </label>
+                <textarea
+                  dir="ltr"
+                  rows={4}
+                  placeholder={'{"apiKey":"...","projectId":"...","appId":"..."}'}
+                  value={fbConfigJsonInput}
+                  onChange={(e) => setFbConfigJsonInput(e.target.value)}
+                  className={
+                    'w-full px-3 py-2 rounded-xl border text-xs font-mono focus:outline-none ' +
+                    (darkMode
+                      ? 'bg-slate-800 border-slate-700 text-white'
+                      : 'bg-stone-50 border-stone-300 text-stone-900')
+                  }
+                />
+                <button
+                  type="submit"
+                  className="w-full py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  🔥 הפעל סנכרון Firebase
                 </button>
               </form>
+            )}
+
+            {firebaseReady && !process.env.NEXT_PUBLIC_FIREBASE_API_KEY && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearLocalFirebaseConfig();
+                    setFirebaseReady(false);
+                    setStatusNote('הגדרות Firebase המקומיות נוקו.');
+                  }}
+                  className="text-xs text-red-400 hover:underline cursor-pointer"
+                >
+                  נקה הגדרות Firebase מקומיות
+                </button>
+              </div>
             )}
 
             {statusNote && (
