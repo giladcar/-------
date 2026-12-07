@@ -40,7 +40,7 @@ export function cleanOcrNoise(rawText: string): string {
       line
         .replace(/\b\d{1,2}:\d{2}\b/g, ' ')
         .replace(/\b\d{1,3}%\b/g, ' ')
-        .replace(/[|¦~_=^<>«»•●▪▫■□◆◇★☆♦♣♠♥❤🙈😍😋🤤👌👍🙏🔥✨\\]/g, ' ')
+        .replace(/[|¦~_=^<>«»●▪▫■□◆◇★☆♦♣♠♥❤🙈😍😋🤤👌👍🙏🔥✨\\]/g, ' ')
         .replace(/([א-ת]{2,})7(?=\s|$|[.,])/g, '$1')
         .replace(/([א-ת])1([א-ת])/g, '$1י$2')
         .replace(/([א-ת])0([א-ת])/g, '$1ס$2')
@@ -77,7 +77,7 @@ function looksLikeStructuredItemLine(line: string): boolean {
   if (new RegExp('^' + NUMBER_WORDS + '(?:\\s|$|/|[*xX×])', 'i').test(clean)) return true;
   if (new RegExp('^' + UNIT_WORDS + '(?:\\s|$)', 'i').test(clean)) return true;
   if (STANDALONE_EQUIPMENT_RE.test(clean)) return true;
-  if (/^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|אופן ההכנה|שלבי הכנה|הוראות הכנה)\s*:?/i.test(clean)) return true;
+  if (/^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|כלים|ציוד|כלים וציוד|אופן ההכנה|שלבי הכנה|הוראות הכנה|הערות|טיפים)\s*:?/i.test(clean)) return true;
   if (splitStepHeadingAndBody(clean).heading !== null) return true;
   return false;
 }
@@ -278,10 +278,52 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     .map((l) => l.trim())
     .filter(Boolean);
 
-  const mergedLines = mergeStoryLines(rawLines);
+  // הפרדה מוקדמת של בלוקים מפורשים של "כלים:" או "הערות:" אם המשתמש רשם אותם
+  const explicitEquipment: string[] = [];
+  const explicitNotes: string[] = [];
+  const remainingLines: string[] = [];
+
+  let activeCustomSection: 'none' | 'equipment' | 'notes' = 'none';
+  const mainSectionHeaderRe = /^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|אופן ההכנה|הכנה|שלבי הכנה|הוראות הכנה|ingredients?|instructions?|steps?)\s*:?\s*$/i;
+  const equipHeaderRe = /^(?:כלים|ציוד|כלים וציוד|equipment|tools)\s*:?\s*$/i;
+  const notesHeaderRe = /^(?:הערות|טיפים|המלצות|notes?|tips?)\s*:?\s*$/i;
+
+  for (const line of rawLines) {
+    const cleanNoBullet = line.replace(/^[•*\-–—]+\s*/, '').trim();
+    if (equipHeaderRe.test(cleanNoBullet)) {
+      activeCustomSection = 'equipment';
+      continue;
+    }
+    if (notesHeaderRe.test(cleanNoBullet)) {
+      activeCustomSection = 'notes';
+      continue;
+    }
+    if (mainSectionHeaderRe.test(cleanNoBullet)) {
+      activeCustomSection = 'none';
+      remainingLines.push(line);
+      continue;
+    }
+
+    if (activeCustomSection === 'equipment') {
+      if (cleanNoBullet && !explicitEquipment.includes(cleanNoBullet)) {
+        explicitEquipment.push(cleanNoBullet);
+      }
+      continue;
+    }
+    if (activeCustomSection === 'notes') {
+      if (cleanNoBullet && !explicitNotes.includes(cleanNoBullet)) {
+        explicitNotes.push(cleanNoBullet);
+      }
+      continue;
+    }
+
+    remainingLines.push(line);
+  }
+
+  const mergedLines = mergeStoryLines(remainingLines);
   const allSentences = splitIntoSentences(mergedLines);
 
-  const notes: string[] = [];
+  const notes: string[] = [...explicitNotes];
   const recipeSentences: string[] = [];
 
   for (const sentence of allSentences) {
@@ -308,7 +350,7 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     }
   }
 
-  const standaloneTools: string[] = [];
+  const standaloneTools: string[] = [...explicitEquipment];
   ingredients = ingredients.filter((ing) => {
     const cleanIng = ing.replace(/^[•*\-–—]+\s*/, '').trim();
     if (STANDALONE_EQUIPMENT_RE.test(cleanIng)) {
