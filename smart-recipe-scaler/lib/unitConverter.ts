@@ -1,3 +1,4 @@
+import { normalizeMultiplicationInIngredientLine } from './recipeEngine';
 export type ConversionUnit =
   | 'original'
   | 'cup'
@@ -311,7 +312,7 @@ export function convertIngredientLine(
     extractedGramsHint = parseFloat(parenGramMatch[1]);
   }
 
-  const cleanedLine = displayLine
+  const cleanedLine = normalizeMultiplicationInIngredientLine(displayLine)
     .replace(/^[•\-*]\s*/, '')
     .replace(/\(\s*~?\s*\d+(?:\.\d+)?\s*גרם\s*\)/g, '')
     .replace(/\s{2,}/g, ' ')

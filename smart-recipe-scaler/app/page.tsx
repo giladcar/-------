@@ -275,13 +275,13 @@ export default function SmartRecipeScalerPage() {
   };
 
   useEffect(() => {
-    let wakeLock: { released?: boolean; release: () => Promise<void> } | null = null;
+    let wakeLock: { release: () => Promise<void> } | null = null;
 
     const requestWakeLock = async () => {
       if (cookingMode && typeof navigator !== 'undefined' && 'wakeLock' in navigator) {
         try {
           const nav = navigator as Navigator & {
-            wakeLock: { request: (type: string) => Promise<{ released?: boolean; release: () => Promise<void> }> };
+            wakeLock: { request: (type: string) => Promise<{ release: () => Promise<void> }> };
           };
           wakeLock = await nav.wakeLock.request('screen');
         } catch {
@@ -808,7 +808,7 @@ export default function SmartRecipeScalerPage() {
       id: 'gr-' + Date.now(),
       title: cleanTitle,
       servings: targetServings,
-      ingredients: parsedIngredients.map((item) => item.displayText),
+      ingredients: convertedIngredients.map((item) => item.convertedText),
       addedAt: Date.now(),
     };
     setGroceryRecipes((prev) => [...prev, newEntry]);

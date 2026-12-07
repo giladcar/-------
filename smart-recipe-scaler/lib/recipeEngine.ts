@@ -276,6 +276,46 @@ function formatUsMeasurement(
   };
 }
 
+// נרמול ביטויי כפל (*, x, X, ×) בשורת מצרך (למשל: "2 * כוסות קמח", "2x ביצים", "2X 100 גרם שוקולד", "ביצים X2")
+export function normalizeMultiplicationInIngredientLine(line: string): string {
+  const s = line.trim().replace(/^[-*•]\s*/, '');
+  if (!s) return s;
+
+  // אם זו מידת תבנית (למשל "תבנית 20*24" או "20x24" או "20X24"), לא ממירים לכמות מצרך
+  if (/^(?:תבנית\s*)?\d{2}\s*[*xX×]\s*\d{2}(?:\s*ס"מ)?$/i.test(s)) {
+    return s;
+  }
+
+  const numToken = '(?:\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d+(?:[.,]\\d+)?|[½⅓⅔¼¾⅛])';
+
+  // 1. כפל בין שני מספרים: "2 * 100 גרם שוקולד" / "2x 100 גרם" / "2X100 גרם" -> "200 גרם שוקולד"
+  const twoNumsRe = new RegExp('^(' + numToken + ')\\s*[*xX×]\\s*(' + numToken + ')\\s*(.+)$');
+  const twoNumsMatch = s.match(twoNumsRe);
+  if (twoNumsMatch) {
+    const a = parseFractionNumber(twoNumsMatch[1]);
+    const b = parseFractionNumber(twoNumsMatch[2]);
+    if (a !== null && b !== null) {
+      return formatCleanNumber(a * b) + ' ' + twoNumsMatch[3].trim();
+    }
+  }
+
+  // 2. מספר ואחריו סימן כפל לפני יחידה או שם מצרך: "2 * כוסות קמח" / "2x ביצים" / "2Xכוס קמח" -> "2 כוסות קמח"
+  const leadingMultRe = new RegExp('^(' + numToken + ')\\s*[*xX×]\\s*(.+)$');
+  const leadingMultMatch = s.match(leadingMultRe);
+  if (leadingMultMatch) {
+    return leadingMultMatch[1].trim() + ' ' + leadingMultMatch[2].trim();
+  }
+
+  // 3. סימן כפל ומספר בסוף השורה: "ביצים * 2" / "ביצים x2" / "כוסות קמח X2" -> "2 ביצים"
+  const trailingMultRe = new RegExp('^(.+?)\\s*[*xX×]\\s*(' + numToken + ')$');
+  const trailingMultMatch = s.match(trailingMultRe);
+  if (trailingMultMatch) {
+    return trailingMultMatch[2].trim() + ' ' + trailingMultMatch[1].trim();
+  }
+
+  return s;
+}
+
 export function parseAndScaleLine(
   line: string,
   scaleFactor: number,
@@ -283,7 +323,7 @@ export function parseAndScaleLine(
   convertToGrams: boolean,
   measureSystem: MeasureSystem = 'metric'
 ): ParsedIngredient {
-  const trimmed = line.trim().replace(/^[-*•]\s*/, '');
+  const trimmed = normalizeMultiplicationInIngredientLine(line);
   if (!trimmed) {
     return {
       originalLine: line,
@@ -571,7 +611,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     'packages?',
   ];
   const startsWithAmountOrUnit = new RegExp(
-    '^(?:\\d+|[½⅓⅔¼¾⅛]|' + unitWords.join('|') + ')(?:\\s|$|/)',
+    '^(?:\\d+|[½⅓⅔¼¾⅛]|' + unitWords.join('|') + ')(?:\\s|$|/|[*xX×])',
     'i'
   );
   const actionVerbRegex =
@@ -580,7 +620,6 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
   for (const rawLine of lines) {
     if (fluffPatterns.test(rawLine)) continue;
 
-    // תמיכה בכותרת משולבת באותה שורה (למשל "אופן ההכנה: 1. מחממים תנור...")
     const inlineStepHeader = rawLine.match(
       /^(?:אופן ההכנה|שלבי הכנה|הוראות הכנה|instructions?|directions?|steps?|method)\s*:\s*(.+)$/i
     );

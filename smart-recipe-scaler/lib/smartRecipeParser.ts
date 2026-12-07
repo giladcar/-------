@@ -25,7 +25,7 @@ const NUMBER_WORDS =
   '(?:\\d+(?:[.,/]\\d+)?|[½⅓⅔¼¾⅛]|חצי|רבע|שליש|שני|שתי|שלוש|שלושה|ארבע|ארבעה|חמש|חמישה|שש|שישה|שבע|שבעה|שמונה|תשע|תשעה|עשר|עשרה)';
 
 const STANDALONE_EQUIPMENT_RE =
-  /^(?:תבנית|סיר|מחבת|קערה|קערת|מטרפה|לקקן|מערוך|פומפייה|מסננת|קרש\s+חיתוך|מיקסר|בלנדר|מעבד\s+מזון|נייר\s+אפייה|רדיד\s+אלומיניום)(?:\s+[א-ת0-9*xX×"'-]+){0,5}$/i;
+  /^(?:(?:תבנית|סיר|מחבת|קערה|קערת|מטרפה|לקקן|מערוך|פומפייה|מסננת|קרש\s+חיתוך|מיקסר|בלנדר|מעבד\s+מזון|נייר\s+אפייה|רדיד\s+אלומיניום)(?:\s+[א-ת0-9*xX×"'-]+){0,5}|\d{2}\s*[*xX×]\s*\d{2}(?:\s*ס"מ)?)$/i;
 
 export function cleanOcrNoise(rawText: string): string {
   const lines = rawText
@@ -35,13 +35,13 @@ export function cleanOcrNoise(rawText: string): string {
       line
         .replace(/\b\d{1,2}:\d{2}\b/g, ' ')
         .replace(/\b\d{1,3}%\b/g, ' ')
-        .replace(/[|¦~_=^<>«»●▪▫■□◆◇★☆♦♣♠♥❤🙈😍😋🤤👌👍🙏🔥✨\\]/g, ' ')
+        .replace(/[|¦~_=^<>«»•●▪▫■□◆◇★☆♦♣♠♥❤🙈😍😋🤤👌👍🙏🔥✨\\]/g, ' ')
         .replace(/([א-ת]{2,})7(?=\s|$|[.,])/g, '$1')
         .replace(/([א-ת])1([א-ת])/g, '$1י$2')
         .replace(/([א-ת])0([א-ת])/g, '$1ס$2')
         .replace(/\bרקלוודא\b/g, 'רק לוודא')
         .replace(/\bתפוא\b/g, 'תפו"א')
-        .replace(/(?:^|\s)[a-zA-Z]{1,4}:?(?=\s|$)/g, ' ')
+        .replace(/(?:^|\s)(?![xX](?:\s|$))[a-zA-Z]{1,4}:?(?=\s|$)/g, ' ')
         .replace(/([א-ת])\.([א-ת])/g, '$1 $2')
         .replace(/\s+/g, ' ')
         .trim()
@@ -68,7 +68,7 @@ function looksLikeStructuredItemLine(line: string): boolean {
   const clean = line.replace(/^[•*\-–—]+\s*/, '').trim();
   if (!clean) return false;
   if (/^(?:\d+[.)]|[-*•])\s*/.test(line)) return true;
-  if (new RegExp('^' + NUMBER_WORDS + '(?:\\s|$|/)', 'i').test(clean)) return true;
+  if (new RegExp('^' + NUMBER_WORDS + '(?:\\s|$|/|[*xX×])', 'i').test(clean)) return true;
   if (new RegExp('^' + UNIT_WORDS + '(?:\\s|$)', 'i').test(clean)) return true;
   if (STANDALONE_EQUIPMENT_RE.test(clean)) return true;
   if (/^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|אופן ההכנה|שלבי הכנה|הוראות הכנה)\s*:?/i.test(clean)) return true;
@@ -162,7 +162,9 @@ function extractIngredientsFromProse(sentences: string[]): string[] {
   const unitRegex = new RegExp(
     '(?:^|[\\s,;(])((?:' +
       NUMBER_WORDS +
-      '\\s+)?' +
+      '(?:\\s*[*xX×]\\s*' +
+      NUMBER_WORDS +
+      ')?\\s*(?:[*xX×]\\s*)?)?' +
       UNIT_WORDS +
       '\\s+[א-ת0-9/"\'-]+(?:\\s+[א-ת0-9/"\'-]+){0,3})',
     'g'
@@ -171,7 +173,7 @@ function extractIngredientsFromProse(sentences: string[]): string[] {
   const countNounRegex = new RegExp(
     '(?:^|[\\s,;(])(' +
       NUMBER_WORDS +
-      '\\s+(?!דקות|דקה|שעות|שעה|שניות|שנייה|מעלות|פעמים|חלקים|שלבים)[א-ת"\']{2,}(?:\\s+[א-ת"\']{2,}){0,2})',
+      '\\s*(?:[*xX×]\\s*)?(?!דקות|דקה|שעות|שעה|שניות|שנייה|מעלות|פעמים|חלקים|שלבים)[א-ת"\']{2,}(?:\\s+[א-ת"\']{2,}){0,2})',
     'g'
   );
 
@@ -296,12 +298,12 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     }
   }
 
-  // הפרדת שורות כלים/תבניות עצמאיות (למשל "תבנית 20*24") מרשימת המצרכים לכלים וציוד
   const standaloneTools: string[] = [];
   ingredients = ingredients.filter((ing) => {
     const cleanIng = ing.replace(/^[•*\-–—]+\s*/, '').trim();
     if (STANDALONE_EQUIPMENT_RE.test(cleanIng)) {
-      if (!standaloneTools.includes(cleanIng)) standaloneTools.push(cleanIng);
+      const formattedTool = /^\d{2}\s*[*xX×]\s*\d{2}/.test(cleanIng) ? 'תבנית ' + cleanIng : cleanIng;
+      if (!standaloneTools.includes(formattedTool)) standaloneTools.push(formattedTool);
       return false;
     }
     return true;
