@@ -1,16 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { fetchRecipeFromUrlSmart, parseHtmlForRecipe } from '@/lib/smartRecipeFetcher';
+import {
+  fetchRecipeFromUrlSmart,
+  parseHtmlForRecipe,
+  parsePlainTextForRecipe,
+} from '@/lib/smartRecipeFetcher';
+
+export const maxDuration = 30;
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const url = typeof body?.url === 'string' ? body.url.trim() : '';
     const rawHtml = typeof body?.rawHtml === 'string' ? body.rawHtml : '';
+    const rawText = typeof body?.rawText === 'string' ? body.rawText : '';
+    const sourceHint = typeof body?.sourceHint === 'string' ? body.sourceHint : 'Browser Relay';
 
-    if (rawHtml && rawHtml.length > 200) {
-      const parsedFromClient = await parseHtmlForRecipe(rawHtml, 'Browser Relay');
-      if (parsedFromClient) {
-        return NextResponse.json(parsedFromClient, { status: 200 });
+    if (rawHtml && rawHtml.length > 150) {
+      const parsedFromHtml = await parseHtmlForRecipe(rawHtml, sourceHint);
+      if (parsedFromHtml) {
+        return NextResponse.json(parsedFromHtml, { status: 200 });
+      }
+    }
+
+    if (rawText && rawText.length > 100) {
+      const parsedFromText = await parsePlainTextForRecipe(rawText, sourceHint);
+      if (parsedFromText) {
+        return NextResponse.json(parsedFromText, { status: 200 });
       }
     }
 

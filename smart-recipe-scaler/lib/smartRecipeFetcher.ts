@@ -18,13 +18,6 @@ const CHROME_HEADERS: Record<string, string> = {
   'Accept-Language': 'he-IL,he;q=0.9,en-US;q=0.8,en;q=0.7',
   Referer: 'https://www.google.co.il/',
   'Cache-Control': 'no-cache',
-  'Sec-Ch-Ua': '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
-  'Sec-Ch-Ua-Mobile': '?0',
-  'Sec-Ch-Ua-Platform': '"Windows"',
-  'Sec-Fetch-Dest': 'document',
-  'Sec-Fetch-Mode': 'navigate',
-  'Sec-Fetch-Site': 'cross-site',
-  'Upgrade-Insecure-Requests': '1',
 };
 
 function firstFulfilled<T>(promises: Array<Promise<T>>): Promise<T> {
@@ -42,7 +35,7 @@ function firstFulfilled<T>(promises: Array<Promise<T>>): Promise<T> {
           errors[idx] = err;
           rejectedCount += 1;
           if (rejectedCount === promises.length) {
-            reject(errors[0] || new Error('All fetch strategies failed'));
+            reject(errors[0] || new Error('All strategies failed'));
           }
         }
       );
@@ -72,7 +65,7 @@ function isBlockedPage(content: string): boolean {
   if (lower.includes('attention required! | cloudflare')) return true;
   if (lower.includes('enable javascript and cookies to continue')) return true;
   if (lower.includes('cf-browser-verification') || lower.includes('challenge-platform')) return true;
-  if (content.length < 500 && (lower.includes('403 forbidden') || lower.includes('access denied'))) {
+  if (content.length < 600 && (lower.includes('403 forbidden') || lower.includes('access denied'))) {
     return true;
   }
   return false;
@@ -214,14 +207,31 @@ function collectRegexMatches(html: string, regex: RegExp): string[] {
   return results;
 }
 
-function htmlToCleanText(html: string): string {
-  return html
+function isolateMainRecipeHtml(html: string): string {
+  const withoutChrome = html
     .replace(/<script[\s\S]*?<\/script>/gi, '\n')
     .replace(/<style[\s\S]*?<\/style>/gi, '\n')
     .replace(/<nav[\s\S]*?<\/nav>/gi, '\n')
     .replace(/<header[\s\S]*?<\/header>/gi, '\n')
     .replace(/<footer[\s\S]*?<\/footer>/gi, '\n')
-    .replace(/<aside[\s\S]*?<\/aside>/gi, '\n')
+    .replace(/<aside[\s\S]*?<\/aside>/gi, '\n');
+
+  const articleMatch = withoutChrome.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
+  if (articleMatch && articleMatch[1].length > 300) {
+    return articleMatch[1];
+  }
+
+  const mainMatch = withoutChrome.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
+  if (mainMatch && mainMatch[1].length > 300) {
+    return mainMatch[1];
+  }
+
+  return withoutChrome;
+}
+
+function htmlToCleanText(html: string): string {
+  const focusedHtml = isolateMainRecipeHtml(html);
+  return focusedHtml
     .replace(/<\/(p|div|li|h1|h2|h3|h4|br|tr)>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
     .split('\n')
@@ -238,9 +248,9 @@ async function extractWithGeminiIfConfigured(
   if (!apiKey || plainText.length < 80) return null;
 
   try {
-    const trimmedText = plainText.slice(0, 20000);
+    const trimmedText = plainText.slice(0, 22000);
     const prompt =
-      'Extract the cooking/baking recipe from the webpage text below. Return ONLY valid JSON with keys: ' +
+      'Extract the cooking/baking recipe from the text below. Return ONLY valid JSON with keys: ' +
       '"title" (string), "ingredients" (array of strings with exact quantities), "equipment" (array of strings for tools/pans/appliances), ' +
       '"steps" (array of strings, prefix subheadings with "### "), "notes" (array of strings). ' +
       'Keep original language (Hebrew/English). Ignore ads, comments, and navigation.\n\n' +
@@ -280,6 +290,37 @@ async function extractWithGeminiIfConfigured(
   }
 }
 
+export async function parsePlainTextForRecipe(
+  rawText: string,
+  methodLabel: string,
+  presetTitle = ''
+): Promise<ExtractedRecipePayload | null> {
+  if (!rawText || isBlockedPage(rawText)) return null;
+
+  const cleanedLines = rawText
+    .split('\n')
+    .filter(
+      (line) =>
+        !/^(Title|URL Source|Published Time|Markdown Content|Warning)\s*:/i.test(line.trim())
+    )
+    .join('\n')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+
+  const smart = parseRecipeAndNotes((presetTitle ? presetTitle + '\n' : '') + cleanedLines);
+  const candidate = sanitizeExtractedPayload({
+    title: cleanDetectedRecipeTitle(presetTitle) || smart.title,
+    ingredients: smart.ingredients,
+    steps: smart.steps,
+    equipment: smart.equipment,
+    notes: smart.notes,
+    sourceMethod: methodLabel,
+  });
+  if (candidate) return candidate;
+
+  return extractWithGeminiIfConfigured(cleanedLines, methodLabel);
+}
+
 export async function parseHtmlForRecipe(
   html: string,
   methodLabel: string,
@@ -287,7 +328,7 @@ export async function parseHtmlForRecipe(
 ): Promise<ExtractedRecipePayload | null> {
   if (!html || isBlockedPage(html)) return null;
 
-  // 1. חיפוש Schema.org JSON-LD
+  // 1. Schema.org JSON-LD
   const ldRegex = /<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi;
   let ldMatch: RegExpExecArray | null;
   while ((ldMatch = ldRegex.exec(html)) !== null) {
@@ -324,11 +365,11 @@ export async function parseHtmlForRecipe(
         }
       }
     } catch {
-      // המשך לבלוק JSON-LD הבא
+      // המשך לבלוק הבא
     }
   }
 
-  // 2. חיפוש HTML Microdata (itemprop="recipeIngredient" / "recipeInstructions")
+  // 2. HTML Microdata
   const microIngs = collectRegexMatches(
     html,
     /<[^>]*itemprop=["'](?:recipeIngredient|ingredients)["'][^>]*>([\s\S]*?)<\/(?:li|p|span|div|dd)>/gi
@@ -355,7 +396,7 @@ export async function parseHtmlForRecipe(
     if (candidate) return candidate;
   }
 
-  // 3. חיפוש תבניות WordPress Recipe Maker / Tasty Recipes / MV Create
+  // 3. WordPress Recipe Maker / Tasty Recipes / MV Create
   const wprmIngs = collectRegexMatches(
     html,
     /<li[^>]*class=["'][^"']*(?:wprm-recipe-ingredient|tasty-recipes-ingredients|mv-create-ingredients)[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi
@@ -382,11 +423,15 @@ export async function parseHtmlForRecipe(
     if (candidate) return candidate;
   }
 
-  // 4. חילוץ טקסט נקי מתוך HTML + ניתוח חכם / AI
+  // 4. בידוד תוכן המתכון + ניתוח חכם / AI
+  const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const detectedH1 = h1Match ? cleanDetectedRecipeTitle(decodeHtmlEntities(h1Match[1])) : '';
+  const effectiveTitle = cleanDetectedRecipeTitle(presetTitle) || detectedH1;
+
   const cleanText = htmlToCleanText(html);
-  const smart = parseRecipeAndNotes((presetTitle ? presetTitle + '\n' : '') + cleanText);
+  const smart = parseRecipeAndNotes((effectiveTitle ? effectiveTitle + '\n' : '') + cleanText);
   const localCandidate = sanitizeExtractedPayload({
-    title: cleanDetectedRecipeTitle(presetTitle) || smart.title,
+    title: effectiveTitle || smart.title,
     ingredients: smart.ingredients,
     steps: smart.steps,
     equipment: smart.equipment,
@@ -395,7 +440,6 @@ export async function parseHtmlForRecipe(
   });
   if (localCandidate) return localCandidate;
 
-  // 5. חילוץ חכם בעזרת Gemini API אם הדף נטען אך בנוי במבנה חריג
   const aiCandidate = await extractWithGeminiIfConfigured(cleanText, methodLabel);
   if (aiCandidate) return aiCandidate;
 
@@ -405,7 +449,7 @@ export async function parseHtmlForRecipe(
 async function tryFetchWithTimeout(
   url: string,
   headers: Record<string, string>,
-  timeoutMs = 9500
+  timeoutMs = 10000
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -420,7 +464,6 @@ async function tryFetchWithTimeout(
   }
 }
 
-// שכבה 1: שליפה ישירה דרך WordPress REST API (עוקף חסימות HTML ב-10 דקות, ניקי ב, קרוטית ועוד)
 async function tryWordPressRestApi(parsedUrl: URL): Promise<ExtractedRecipePayload> {
   const segments = parsedUrl.pathname.split('/').filter(Boolean);
   const rawSlug = segments[segments.length - 1];
@@ -432,9 +475,10 @@ async function tryWordPressRestApi(parsedUrl: URL): Promise<ExtractedRecipePaylo
 
   const wpEndpoints = [
     origin + '/wp-json/wp/v2/posts?slug=' + encodeURIComponent(decodedSlug),
-    origin + '/wp-json/wp/v2/posts?slug=' + rawSlug,
+    origin + '/wp-json/wp/v2/posts?slug=' + rawSlug.toLowerCase(),
     origin + '/wp-json/wp/v2/recipe?slug=' + encodeURIComponent(decodedSlug),
     origin + '/wp-json/wp/v2/recipes?slug=' + encodeURIComponent(decodedSlug),
+    origin + '/wp-json/wp/v2/wprm_recipe?slug=' + encodeURIComponent(decodedSlug),
     origin + '/wp-json/wp/v2/pages?slug=' + encodeURIComponent(decodedSlug),
     origin + '/wp-json/wp/v2/posts?search=' + encodeURIComponent(searchWords) + '&per_page=3',
   ];
@@ -447,7 +491,7 @@ async function tryWordPressRestApi(parsedUrl: URL): Promise<ExtractedRecipePaylo
         'User-Agent': CHROME_HEADERS['User-Agent'],
         Referer: origin + '/',
       },
-      8000
+      8500
     );
     if (!res.ok) throw new Error('WP endpoint not ok');
     const data = await res.json();
@@ -464,24 +508,55 @@ async function tryWordPressRestApi(parsedUrl: URL): Promise<ExtractedRecipePaylo
     throw new Error('No recipe in WP posts');
   });
 
+  wpTasks.push(
+    (async () => {
+      const res = await tryFetchWithTimeout(
+        origin + '/wp-json/oembed/1.0/embed?url=' + encodeURIComponent(parsedUrl.toString()),
+        { Accept: 'application/json', 'User-Agent': CHROME_HEADERS['User-Agent'] },
+        8500
+      );
+      if (!res.ok) throw new Error('oEmbed failed');
+      const data = await res.json();
+      if (typeof data?.html === 'string' && data.html.length > 100) {
+        const extracted = await parseHtmlForRecipe(data.html, 'WordPress oEmbed', data.title || '');
+        if (extracted) return extracted;
+      }
+      throw new Error('No recipe in oEmbed');
+    })()
+  );
+
   return firstFulfilled(wpTasks);
 }
 
-// שכבה 2: שליפת HTML ישירה + גרסאות הדפסה / AMP
 async function tryDirectHtmlVariants(normalizedUrl: string): Promise<ExtractedRecipePayload> {
-  const candidates = [normalizedUrl];
-  if (!normalizedUrl.includes('print=')) {
-    candidates.push(normalizedUrl + (normalizedUrl.includes('?') ? '&print=1' : '?print=1'));
-  }
-  if (!normalizedUrl.endsWith('/amp') && !normalizedUrl.endsWith('/amp/')) {
-    candidates.push(normalizedUrl.replace(/\/$/, '') + '/amp/');
-  }
+  const cleanBase = normalizedUrl.replace(/\/$/, '');
+  const candidates = [
+    normalizedUrl,
+    cleanBase + '/feed/',
+    normalizedUrl + (normalizedUrl.includes('?') ? '&print=1' : '?print=1'),
+    cleanBase + '/amp/',
+  ];
 
   const tasks = candidates.map(async (targetUrl, idx) => {
     const res = await tryFetchWithTimeout(targetUrl, CHROME_HEADERS, 8500);
     if (!res.ok) throw new Error('Direct HTTP ' + res.status);
-    const html = await res.text();
-    const extracted = await parseHtmlForRecipe(html, idx === 0 ? 'Direct Fetch' : 'Print/AMP');
+    const bodyText = await res.text();
+
+    if (targetUrl.endsWith('/feed/')) {
+      const cdataMatch = bodyText.match(/<content:encoded><!\[CDATA\[([\s\S]*?)\]\]><\/content:encoded>/i);
+      const titleMatch = bodyText.match(/<item>[\s\S]*?<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
+      if (cdataMatch && cdataMatch[1]) {
+        const extracted = await parseHtmlForRecipe(
+          cdataMatch[1],
+          'RSS Feed',
+          titleMatch ? decodeHtmlEntities(titleMatch[1]) : ''
+        );
+        if (extracted) return extracted;
+      }
+      throw new Error('No recipe in RSS');
+    }
+
+    const extracted = await parseHtmlForRecipe(bodyText, idx === 0 ? 'Direct Fetch' : 'Print/AMP');
     if (!extracted) throw new Error('No recipe in direct HTML');
     return extracted;
   });
@@ -489,10 +564,31 @@ async function tryDirectHtmlVariants(normalizedUrl: string): Promise<ExtractedRe
   return firstFulfilled(tasks);
 }
 
-// שכבה 3: מרוץ מקבילי דרך פרוקסי ענן + Microlink + Jina Reader
+async function tryWaybackMachine(normalizedUrl: string): Promise<ExtractedRecipePayload> {
+  const availRes = await tryFetchWithTimeout(
+    'https://archive.org/wayback/available?url=' + encodeURIComponent(normalizedUrl),
+    { Accept: 'application/json' },
+    9000
+  );
+  if (!availRes.ok) throw new Error('Wayback API unavailable');
+  const availJson = await availRes.json();
+  const closestUrl: string | undefined = availJson?.archived_snapshots?.closest?.url;
+  if (!closestUrl) throw new Error('No Wayback snapshot');
+
+  const rawSnapshotUrl = closestUrl
+    .replace(/^http:/i, 'https:')
+    .replace(/\/web\/(\d+)\//, '/web/$1id_/');
+
+  const snapRes = await tryFetchWithTimeout(rawSnapshotUrl, { Accept: 'text/html' }, 11000);
+  if (!snapRes.ok) throw new Error('Wayback snapshot fetch failed');
+  const html = await snapRes.text();
+  const extracted = await parseHtmlForRecipe(html, 'Web Archive');
+  if (!extracted) throw new Error('No recipe in Wayback snapshot');
+  return extracted;
+}
+
 async function tryProxyAndCloudReaders(normalizedUrl: string): Promise<ExtractedRecipePayload> {
   const tasks: Array<Promise<ExtractedRecipePayload>> = [
-    // AllOrigins
     (async () => {
       const res = await tryFetchWithTimeout(
         'https://api.allorigins.win/get?url=' + encodeURIComponent(normalizedUrl),
@@ -507,7 +603,6 @@ async function tryProxyAndCloudReaders(normalizedUrl: string): Promise<Extracted
       return extracted;
     })(),
 
-    // CodeTabs
     (async () => {
       const res = await tryFetchWithTimeout(
         'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(normalizedUrl),
@@ -521,70 +616,34 @@ async function tryProxyAndCloudReaders(normalizedUrl: string): Promise<Extracted
       return extracted;
     })(),
 
-    // Microlink
     (async () => {
       const res = await tryFetchWithTimeout(
-        'https://api.microlink.io/?url=' + encodeURIComponent(normalizedUrl),
-        { Accept: 'application/json' },
-        10000
+        'https://s.jina.ai/' + encodeURIComponent(normalizedUrl),
+        { Accept: 'text/plain' },
+        12000
       );
-      if (!res.ok) throw new Error('Microlink failed');
-      const json = await res.json();
-      const desc = [json?.data?.title, json?.data?.description].filter(Boolean).join('\n');
-      if (!desc || desc.length < 60) throw new Error('Microlink too short');
-      const smart = parseRecipeAndNotes(desc);
-      const candidate = sanitizeExtractedPayload({
-        title: smart.title,
-        ingredients: smart.ingredients,
-        steps: smart.steps,
-        equipment: smart.equipment,
-        notes: smart.notes,
-        sourceMethod: 'Microlink Reader',
-      });
-      if (!candidate) throw new Error('No recipe in Microlink');
-      return candidate;
+      if (!res.ok) throw new Error('Jina Search failed');
+      const txt = await res.text();
+      const extracted = await parsePlainTextForRecipe(txt, 'Search Index Cache');
+      if (!extracted) throw new Error('No recipe in Jina Search');
+      return extracted;
     })(),
 
-    // Jina Cloud Browser
     (async () => {
       const res = await tryFetchWithTimeout(
         'https://r.jina.ai/' + normalizedUrl,
         {
           Accept: 'text/plain, text/markdown;q=0.9',
           'X-Return-Format': 'markdown',
-          'X-No-Cache': 'true',
           'X-Timeout': '12',
         },
         13000
       );
-      if (!res.ok) throw new Error('Jina failed');
+      if (!res.ok) throw new Error('Jina Reader failed');
       const markdownText = await res.text();
-      if (!markdownText || isBlockedPage(markdownText)) throw new Error('Jina blocked');
-      const cleanedLines = markdownText
-        .split('\n')
-        .filter(
-          (line) =>
-            !/^(Title|URL Source|Published Time|Markdown Content|Warning)\s*:/i.test(line.trim())
-        )
-        .join('\n')
-        .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
-        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
-
-      const smart = parseRecipeAndNotes(cleanedLines);
-      const candidate = sanitizeExtractedPayload({
-        title: smart.title,
-        ingredients: smart.ingredients,
-        steps: smart.steps,
-        equipment: smart.equipment,
-        notes: smart.notes,
-        sourceMethod: 'Cloud Reader',
-      });
-      if (candidate) return candidate;
-
-      const aiCandidate = await extractWithGeminiIfConfigured(cleanedLines, 'Cloud Reader');
-      if (aiCandidate) return aiCandidate;
-
-      throw new Error('No recipe in Jina');
+      const extracted = await parsePlainTextForRecipe(markdownText, 'Cloud Reader');
+      if (!extracted) throw new Error('No recipe in Jina Reader');
+      return extracted;
     })(),
   ];
 
@@ -601,16 +660,16 @@ export async function fetchRecipeFromUrlSmart(rawUrl: string): Promise<Extracted
 
   const normalizedUrl = parsedUrl.toString();
 
-  // מריצים את כל 3 השכבות במקביל כדי לקבל תשובה מהערוץ הראשון שמצליח תוך שניות!
   try {
     return await firstFulfilled([
       tryWordPressRestApi(parsedUrl),
       tryDirectHtmlVariants(normalizedUrl),
+      tryWaybackMachine(normalizedUrl),
       tryProxyAndCloudReaders(normalizedUrl),
     ]);
   } catch {
     throw new Error(
-      'האתר חסם גישה אוטומטית מהשרת (הגנת Cloudflare / חומת אש). מנסה גיבוי דפדפן או שניתן להדביק את הטקסט בלשונית "הדבק טקסט / בלוג".'
+      'האתר מוגן בחומת אש קשיחה שחוסמת גישה אוטומטית. ניתן להעתיק את המתכון מהדף ולהדביק בלשונית "הדבק טקסט / בלוג".'
     );
   }
 }

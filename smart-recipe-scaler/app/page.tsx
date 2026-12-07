@@ -64,40 +64,132 @@ function buildUnifiedRecipeString(params: {
   return parts.join('\n\n');
 }
 
-// גיבוי חילוץ מתוך הדפדפן של המשתמש (עוקף חסימות IP של שרתים)
-async function fetchHtmlFromUserBrowser(targetUrl: string): Promise<string | null> {
-  const gateways = [
-    async () => {
-      const res = await fetch('https://api.allorigins.win/get?url=' + encodeURIComponent(targetUrl));
-      if (!res.ok) return null;
-      const json = await res.json();
-      return typeof json?.contents === 'string' && json.contents.length > 300 ? json.contents : null;
-    },
-    async () => {
-      const res = await fetch('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(targetUrl));
-      if (!res.ok) return null;
-      const txt = await res.text();
-      return txt && txt.length > 300 ? txt : null;
-    },
-    async () => {
-      const res = await fetch('https://corsproxy.io/?url=' + encodeURIComponent(targetUrl));
-      if (!res.ok) return null;
-      const txt = await res.text();
-      return txt && txt.length > 300 ? txt : null;
-    },
-  ];
+// שליפה ישירה מתוך הדפדפן הביתי של המשתמש (עוקף חסימות Cloudflare של כתובות שרתים)
+async function fetchFromUserBrowser(
+  targetUrl: string
+): Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string } | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return null;
+  }
 
-  for (const gw of gateways) {
-    try {
-      const html = await gw();
-      if (html && !/Just a moment.../i.test(html)) {
-        return html;
-      }
-    } catch {
-      // ממשיך לשער הבא
+  const origin = parsed.origin;
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  const rawSlug = segments[segments.length - 1] || '';
+  const decodedSlug = rawSlug ? decodeURIComponent(rawSlug) : '';
+  const searchWords = decodedSlug.replace(/[-_]+/g, ' ').trim();
+
+  const tasks: Array<Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string }>> = [];
+
+  if (decodedSlug) {
+    const wpEndpoints = [
+      origin + '/wp-json/wp/v2/recipe?slug=' + encodeURIComponent(decodedSlug),
+      origin + '/wp-json/wp/v2/recipes?slug=' + encodeURIComponent(decodedSlug),
+      origin + '/wp-json/wp/v2/wprm_recipe?slug=' + encodeURIComponent(decodedSlug),
+      origin + '/wp-json/wp/v2/posts?slug=' + encodeURIComponent(decodedSlug),
+      origin + '/wp-json/wp/v2/posts?slug=' + rawSlug.toLowerCase(),
+      origin + '/wp-json/wp/v2/posts?search=' + encodeURIComponent(searchWords) + '&per_page=3',
+    ];
+
+    for (const ep of wpEndpoints) {
+      tasks.push(
+        (async () => {
+          const res = await fetch(ep, { headers: { Accept: 'application/json' } });
+          if (!res.ok) throw new Error('WP client failed');
+          const data = await res.json();
+          if (!Array.isArray(data) || data.length === 0) throw new Error('WP empty');
+          const first = data.find((p) => p?.content?.rendered && p.content.rendered.length > 100);
+          if (!first) throw new Error('No content');
+          const titleHtml = first?.title?.rendered ? '<h1>' + first.title.rendered + '</h1>\n' : '';
+          return {
+            rawHtml: titleHtml + first.content.rendered,
+            sourceHint: 'Direct Browser WP-API',
+          };
+        })()
+      );
     }
   }
-  return null;
+
+  tasks.push(
+    (async () => {
+      const availRes = await fetch(
+        'https://archive.org/wayback/available?url=' + encodeURIComponent(targetUrl)
+      );
+      if (!availRes.ok) throw new Error('Wayback client failed');
+      const avail = await availRes.json();
+      const snapUrl: string | undefined = avail?.archived_snapshots?.closest?.url;
+      if (!snapUrl) throw new Error('No snapshot');
+      const rawSnap = snapUrl.replace(/^http:/i, 'https:').replace(/\/web\/(\d+)\//, '/web/$1id_/');
+      const htmlRes = await fetch(rawSnap);
+      if (!htmlRes.ok) throw new Error('Snap fetch failed');
+      const html = await htmlRes.text();
+      if (!html || html.length < 400) throw new Error('Short html');
+      return { rawHtml: html, sourceHint: 'Web Archive' };
+    })()
+  );
+
+  tasks.push(
+    (async () => {
+      const res = await fetch('https://s.jina.ai/' + encodeURIComponent(targetUrl), {
+        headers: { Accept: 'text/plain' },
+      });
+      if (!res.ok) throw new Error('Jina search client failed');
+      const txt = await res.text();
+      if (!txt || txt.length < 250 || /Warning: Target URL returned error/i.test(txt)) {
+        throw new Error('Invalid jina search');
+      }
+      return { rawText: txt, sourceHint: 'Search Index Cache' };
+    })()
+  );
+
+  tasks.push(
+    (async () => {
+      const res = await fetch('https://api.allorigins.win/get?url=' + encodeURIComponent(targetUrl));
+      if (!res.ok) throw new Error('AllOrigins client failed');
+      const json = await res.json();
+      const html = typeof json?.contents === 'string' ? json.contents : '';
+      if (!html || html.length < 400 || /Just a moment\.\.\./i.test(html)) {
+        throw new Error('Blocked HTML');
+      }
+      return { rawHtml: html, sourceHint: 'Browser Gateway' };
+    })()
+  );
+
+  tasks.push(
+    (async () => {
+      const res = await fetch('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(targetUrl));
+      if (!res.ok) throw new Error('CodeTabs client failed');
+      const html = await res.text();
+      if (!html || html.length < 400 || /Just a moment\.\.\./i.test(html)) {
+        throw new Error('Blocked HTML');
+      }
+      return { rawHtml: html, sourceHint: 'Browser Gateway 2' };
+    })()
+  );
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let failed = 0;
+    if (tasks.length === 0) {
+      resolve(null);
+      return;
+    }
+    tasks.forEach((p) => {
+      p.then((val) => {
+        if (!settled) {
+          settled = true;
+          resolve(val);
+        }
+      }).catch(() => {
+        failed += 1;
+        if (!settled && failed === tasks.length) {
+          resolve(null);
+        }
+      });
+    });
+  });
 }
 
 export default function Home() {
@@ -439,7 +531,7 @@ export default function Home() {
     }
   };
 
-    // 1. חילוץ חכם מקישור (URL) כולל גיבוי מתוך הדפדפן של המשתמש
+        // 1. חילוץ חכם מקישור (URL) במרוץ מקבילי בין השרת לדפדפן הביתי
   const handleExtractUrl = async () => {
     const cleanUrl = recipeUrl.trim();
     if (!cleanUrl) {
@@ -448,53 +540,85 @@ export default function Home() {
     }
     setIsExtractingUrl(true);
     setExtractFeedback(null);
-    try {
-      let res = await fetch('/api/extract-recipe', {
+
+    const serverFetchPromise = (async () => {
+      const res = await fetch('/api/extract-recipe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: cleanUrl }),
       });
-      let data = await res.json();
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Server extraction failed');
+      return data;
+    })();
 
-      // אם השרת נחסם ע"י חומת האש של האתר — מנסים שליפה דרך הדפדפן של המשתמש ושולחים לפיענוח
-      if (!res.ok) {
-        const browserHtml = await fetchHtmlFromUserBrowser(cleanUrl);
-        if (browserHtml) {
-          res = await fetch('/api/extract-recipe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: cleanUrl, rawHtml: browserHtml }),
+    const clientRelayPromise = (async () => {
+      const relay = await fetchFromUserBrowser(cleanUrl);
+      if (!relay || (!relay.rawHtml && !relay.rawText)) {
+        throw new Error('Client relay failed');
+      }
+      const res = await fetch('/api/extract-recipe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: cleanUrl,
+          rawHtml: relay.rawHtml,
+          rawText: relay.rawText,
+          sourceHint: relay.sourceHint,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Client relay parse failed');
+      return data;
+    })();
+
+    try {
+      const data = await new Promise<Record<string, unknown>>((resolve, reject) => {
+        let settled = false;
+        let failures = 0;
+        let lastErr: unknown = null;
+
+        [serverFetchPromise, clientRelayPromise].forEach((p) => {
+          p.then((val) => {
+            if (!settled) {
+              settled = true;
+              resolve(val);
+            }
+          }).catch((err) => {
+            lastErr = err;
+            failures += 1;
+            if (!settled && failures === 2) {
+              reject(lastErr);
+            }
           });
-          data = await res.json();
-        }
-      }
-
-      if (!res.ok) {
-        setExtractFeedback({
-          type: 'error',
-          message:
-            data?.error ||
-            'האתר חסם גישה אוטומטית. ניתן להעתיק את המתכון מהאתר ולהדביק בלשונית "הדבק טקסט / בלוג".',
         });
-      } else {
-        const smartFallback = parseRecipeAndNotes(
-          (data.title ? data.title + '\n' : '') +
-            (data.ingredients || []).join('\n') +
-            '\n' +
-            (data.steps || []).join('\n')
-        );
-        const methodBadge = data.sourceMethod ? ' • ' + data.sourceMethod : '';
-        applyExtractedData(
-          data.ingredients?.length ? data.ingredients : smartFallback.ingredients,
-          data.steps?.length ? data.steps : smartFallback.steps,
-          'מקישור' + methodBadge,
-          data.notes?.length ? data.notes : smartFallback.notes,
-          data.equipment?.length ? data.equipment : smartFallback.equipment,
-          data.title || smartFallback.title
-        );
-      }
-    } catch {
-      setExtractFeedback({ type: 'error', message: 'שגיאת תקשורת בחילוץ הקישור.' });
+      });
+
+      const titleStr = typeof data.title === 'string' ? data.title : '';
+      const ingsArr = Array.isArray(data.ingredients) ? (data.ingredients as string[]) : [];
+      const stepsArr = Array.isArray(data.steps) ? (data.steps as string[]) : [];
+      const notesArr = Array.isArray(data.notes) ? (data.notes as string[]) : [];
+      const equipArr = Array.isArray(data.equipment) ? (data.equipment as string[]) : [];
+      const methodStr = typeof data.sourceMethod === 'string' ? data.sourceMethod : '';
+
+      const smartFallback = parseRecipeAndNotes(
+        (titleStr ? titleStr + '\n' : '') + ingsArr.join('\n') + '\n' + stepsArr.join('\n')
+      );
+      const methodBadge = methodStr ? ' • ' + methodStr : '';
+      applyExtractedData(
+        ingsArr.length ? ingsArr : smartFallback.ingredients,
+        stepsArr.length ? stepsArr : smartFallback.steps,
+        'מקישור' + methodBadge,
+        notesArr.length ? notesArr : smartFallback.notes,
+        equipArr.length ? equipArr : smartFallback.equipment,
+        titleStr || smartFallback.title
+      );
+    } catch (err: unknown) {
+      const errMsg =
+        err instanceof Error && err.message && !err.message.includes('failed')
+          ? err.message
+          : 'האתר מוגן בחומת אש קשיחה. ניתן להעתיק את המתכון מהדף ולהדביק בלשונית "הדבק טקסט / בלוג".';
+      setExtractFeedback({ type: 'error', message: errMsg });
     } finally {
       setIsExtractingUrl(false);
     }
