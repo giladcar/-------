@@ -1,199 +1,110 @@
-import { NextRequest, NextResponse } from 'next/server';
-
-const DAILY_MAX_REQUESTS = 50;
-let currentDayKey = '';
-let dailyRequestCount = 0;
-
-function checkAndIncrementQuota(): boolean {
-  const today = new Date().toISOString().slice(0, 10);
-  if (today !== currentDayKey) {
-    currentDayKey = today;
-    dailyRequestCount = 0;
-  }
-  if (dailyRequestCount >= DAILY_MAX_REQUESTS) {
-    return false;
-  }
-  dailyRequestCount += 1;
-  return true;
-}
+import { NextResponse } from 'next/server';
+import { parseRecipeAndNotes } from '@/lib/smartRecipeParser';
 
 const SYSTEM_PROMPT = [
-  'אתה מנוע פירוק וסידור מתכונים מדויק.',
-  'קבל את טקסט המתכון (או צילומי המסך של המתכון) וחלק אותו ל-4 חלקים בלבד:',
-  '1. ingredients (מצרכים) — רק חומרי הגלם והכמויות שלהם. כל מצרך בשורה נפרדת.',
-  '2. equipment (כלים וציוד להביא בהתחלה) — כל כלי מטבח, סיר, מחבת, תבנית אפייה, קערה, מטרפה, בלנדר, מעבד מזון, מסננת, קרש חיתוך, נייר אפייה או כלי עזר שמוזכר או נדרש במתכון. כל כלי בשורה נפרדת (לדוגמה: "סיר רחב ושטוח", "קערת ערבוב", "תבנית אפייה").',
-  '3. steps (אופן ההכנה) — רק פעולות ההכנה, הבישול או האפייה המעשיות. כל שלב בשורה נפרדת לפי הסדר.',
-  '4. notes (הערות, טיפים והחלפות) — רק טיפים, אזהרות בישול ("רק לוודא ש...", "לפי הצורך") והצעות החלפה ("אפשר להחליף...", "אני שמתי במקום..."). כל הערה בשורה נפרדת.',
-  '',
-  'כללי ברזל מחייבים:',
-  '- אל תרשום שום טקסט לא קשור! התעלם לחלוטין מהקדמות, סיפורים אישיים מבלוגים, ברכות ("בתיאבון", "שבת שלום"), בקשות ללייק/עוקב, פרסומות, קישורים, שמות משתמשים, תאריכים, שעות, אחוזי סוללה וכותרות כלליות.',
-  '- אסור לשנות, להמציא, להוסיף או להשמיט שום פרט או מילה מתוך המתכון עצמו.',
-  '- תקן אך ורק שיבושי הקלדה או סריקה ברורים (כמו סימני שאלה מיותרים או אותיות משובשות מ-OCR) כדי שהעברית תהיה תקינה.',
-  '- עבור מצרכים, כלים ואופן ההכנה חובה להחזיר כל פריט וכל שלב כאיבר נפרד במערך (ירידת שורה לכל פריט ולכל שלב).',
-  '- אם המתכון כתוב כפסקה רציפה (כמו בסטורי), חלץ מתוכה את כל המצרכים עם הכמויות לרשימת המצרכים, את הכלים הנדרשים לרשימת הכלים, ואת פעולות ההכנה לרשימת אופן ההכנה.',
+  'אתה מומחה לחילוץ וארגון מתכונים בעברית.',
+  'תקבל טקסט גולמי (מפוסט, בלוג, הודעת וואטסאפ או סריקת OCR) שעשוי להכיל סיפורים אישיים, פרסומות או שגיאות הקלדה.',
+  'עליך להחזיר אך ורק אובייקט JSON תקני בפורמט המדויק הבא (ללא Markdown וללא טקסט נוסף):',
+  '{',
+  '  "title": "שם המתכון הקצר והנקי (לדוגמה: לביבות תפוחי אדמה)",',
+  '  "ingredients": ["כמות יחידה מצרך"],',
+  '  "equipment": ["כלי או תבנית נדרשים"],',
+  '  "steps": ["### כותרת חלק או שיטת הכנה אם קיימת", "שלב הכנה ברור"],',
+  '  "notes": ["הערה, טיפ או הצעת הגשה"]',
+  '}',
+  'כללים:',
+  '- זהה את שם המתכון (title) בצורה קצרה וברורה (ללא המילים "איך מכינים" או סימני שאלה).',
+  '- סנן סיפורי רקע, ברכות, הקדמות לא רלוונטיות, שמות משתמשים וסימני ממשק.',
+  '- במצרכים: כל שורה תכיל מצרך אחד עם הכמות והיחידה שלו. אם מופיע סימן כפל (*, x, X, ×), חשב ונרמל את הכמות.',
+  '- מידות תבנית (כגון "תבנית 20*24" או "20x24") שייכות תמיד לרשימת הכלים (equipment) ולא למצרכים.',
+  '- בשלבי הכנה: אם יש חלוקה לשיטות הכנה או חלקים (כגון "לביבות תפוחי אדמה מטוגנות:", "לביבות תפוחי אדמה אפויות:", "בתנור:", "בטיגון:", "להכנת הרוטב:"), הכנס את הכותרת כפריט נפרד במערך steps שמתחיל ב-"### " (לדוגמה: "### לביבות תפוחי אדמה מטוגנות") ואחריו השלבים של אותו חלק.',
   '- אל תכלול מספרי סידור (כמו "1." או "•") בתחילת השורות.',
-  '- אם מופיע סימן כפל (*, x, X, ×) בכמות מצרך (כגון "2 * 100 גרם שוקולד" או "2x כוסות קמח" או "ביצים X2"), חשב ונרמל את הכמות בצורה נקייה במצרכים.',
-  '- מידות תבנית (כגון "תבנית 20*24" או "תבנית 20x24" או "20X24") שייכות תמיד לרשימת הכלים והציוד (equipment) ולעולם לא למצרכים.',
 ].join('\n');
 
-interface ImagePayload {
-  mimeType: string;
-  base64Data: string;
-}
-
-export async function POST(req: NextRequest) {
+export async function POST(request: Request) {
   try {
+    const body = await request.json();
+    const rawText = typeof body?.text === 'string' ? body.text.trim() : '';
+
+    if (!rawText) {
+      return NextResponse.json({ error: 'לא התקבל טקסט לניתוח.' }, { status: 400 });
+    }
+
+    const fallback = parseRecipeAndNotes(rawText);
     const apiKey = process.env.GEMINI_API_KEY;
+
     if (!apiKey) {
-      return NextResponse.json(
-        { error: 'MISSING_API_KEY', fallbackNeeded: true },
-        { status: 503 }
-      );
+      return NextResponse.json({
+        ...fallback,
+        source: 'local-parser',
+      });
     }
-
-    if (!checkAndIncrementQuota()) {
-      return NextResponse.json(
-        { error: 'הגעת למגבלת 50 הסריקות היומית שהוגדרה להגנה על המפתח.', fallbackNeeded: true },
-        { status: 429 }
-      );
-    }
-
-    const body = (await req.json()) as {
-      rawText?: string;
-      images?: ImagePayload[];
-    };
-
-    const rawText = (body.rawText || '').trim();
-    const images = Array.isArray(body.images) ? body.images.slice(0, 3) : [];
-
-    if (!rawText && images.length === 0) {
-      return NextResponse.json(
-        { error: 'לא התקבל טקסט או תמונות לסידור המתכון.' },
-        { status: 400 }
-      );
-    }
-
-    const userParts: Array<Record<string, unknown>> = [];
-
-    for (const img of images) {
-      if (img.base64Data && img.mimeType) {
-        userParts.push({
-          inlineData: {
-            mimeType: img.mimeType,
-            data: img.base64Data,
-          },
-        });
-      }
-    }
-
-    const instructionText = rawText
-      ? 'חלק את המתכון הבא ל-4 (1. מצרכים, 2. כלים וציוד שצריך להביא בהתחלה כמו תבנית או קערה, 3. אופן ההכנה, 4. הערות טיפים והחלפות). אל תשנה שום דבר במתכון, אל תרשום שום טקסט לא קשור, ולכל פריט רד שורה:\n\n' +
-        rawText
-      : 'חלץ וחלק את המתכון מתוך צילומי המסך המצורפים ל-4 (1. מצרכים, 2. כלים וציוד שצריך להביא בהתחלה כמו תבנית או קערה, 3. אופן ההכנה, 4. הערות טיפים והחלפות). אל תשנה שום דבר במתכון, אל תרשום שום טקסט לא קשור, ולכל פריט רד שורה.';
-
-    userParts.push({ text: instructionText });
 
     const geminiUrl =
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' +
+      '[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=)' +
       encodeURIComponent(apiKey);
 
     const response = await fetch(geminiUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: SYSTEM_PROMPT }],
-        },
         contents: [
           {
             role: 'user',
-            parts: userParts,
+            parts: [{ text: SYSTEM_PROMPT + '\n\nטקסט המתכון:\n' + rawText }],
           },
         ],
         generationConfig: {
-          temperature: 0.05,
+          temperature: 0.1,
           responseMimeType: 'application/json',
-          responseSchema: {
-            type: 'OBJECT',
-            properties: {
-              ingredients: {
-                type: 'ARRAY',
-                items: { type: 'STRING' },
-                description: 'רשימת המצרכים בלבד, כל מצרך בשורה נפרדת ללא שינוי מהמתכון',
-              },
-              equipment: {
-                type: 'ARRAY',
-                items: { type: 'STRING' },
-                description: 'כלים וציוד שצריך להביא בהתחלה (סיר, מחבת, תבנית, קערה, נייר אפייה וכו), כל כלי בשורה נפרדת',
-              },
-              steps: {
-                type: 'ARRAY',
-                items: { type: 'STRING' },
-                description: 'שלבי אופן ההכנה בלבד, כל שלב בשורה נפרדת ללא שינוי מהמתכון',
-              },
-              notes: {
-                type: 'ARRAY',
-                items: { type: 'STRING' },
-                description: 'הערות, טיפים והחלפות מתוך המתכון בלבד, כל הערה בשורה נפרדת',
-              },
-            },
-            required: ['ingredients', 'equipment', 'steps', 'notes'],
-          },
         },
       }),
     });
 
     if (!response.ok) {
-      const errText = await response.text();
-      return NextResponse.json(
-        { error: 'Gemini API error: ' + response.status + ' ' + errText, fallbackNeeded: true },
-        { status: 502 }
-      );
+      return NextResponse.json({
+        ...fallback,
+        source: 'local-parser-fallback',
+      });
     }
 
-    const data = (await response.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{ text?: string }>;
-        };
-      }>;
-    };
+    const data = await response.json();
+    const rawModelText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const cleanedJsonText = rawModelText
+      .replace(/^[\x60]{3}json\s*/i, '')
+      .replace(/[\x60]{3}\s*$/i, '')
+      .trim();
 
-    const jsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    if (!jsonText) {
-      return NextResponse.json(
-        { error: 'תשובה ריקה מ-Gemini', fallbackNeeded: true },
-        { status: 502 }
-      );
-    }
+    const parsed = JSON.parse(cleanedJsonText);
 
-    const parsed = JSON.parse(jsonText) as {
-      ingredients?: string[];
-      equipment?: string[];
-      steps?: string[];
-      notes?: string[];
-    };
-
-    const cleanList = (arr?: string[]) =>
-      Array.isArray(arr)
-        ? arr
-            .map((x) =>
-              String(x)
-                .replace(/^(?:\d+[.)]|[•\-*▪▫])\s*/, '')
-                .trim()
-            )
-            .filter(Boolean)
-        : [];
+    const title =
+      typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : fallback.title;
+    const ingredients = Array.isArray(parsed?.ingredients)
+      ? parsed.ingredients.map((x: unknown) => String(x).trim()).filter(Boolean)
+      : fallback.ingredients;
+    const equipment = Array.isArray(parsed?.equipment)
+      ? parsed.equipment.map((x: unknown) => String(x).trim()).filter(Boolean)
+      : fallback.equipment;
+    const steps = Array.isArray(parsed?.steps)
+      ? parsed.steps.map((x: unknown) => String(x).trim()).filter(Boolean)
+      : fallback.steps;
+    const notes = Array.isArray(parsed?.notes)
+      ? parsed.notes.map((x: unknown) => String(x).trim()).filter(Boolean)
+      : fallback.notes;
 
     return NextResponse.json({
-      ingredients: cleanList(parsed.ingredients),
-      equipment: cleanList(parsed.equipment),
-      steps: cleanList(parsed.steps),
-      notes: cleanList(parsed.notes),
-      sourceMethod: 'gemini-3.5-flash-lite',
+      title,
+      ingredients: ingredients.length > 0 ? ingredients : fallback.ingredients,
+      equipment: equipment.length > 0 ? equipment : fallback.equipment,
+      steps: steps.length > 0 ? steps : fallback.steps,
+      notes: notes.length > 0 ? notes : fallback.notes,
+      source: 'gemini-ai',
     });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'שגיאה בעיבוד המתכון עם Gemini';
-    return NextResponse.json({ error: msg, fallbackNeeded: true }, { status: 500 });
+  } catch (error) {
+    console.error('Structure recipe error:', error);
+    return NextResponse.json(
+      { error: 'אירעה שגיאה בניתוח המתכון.' },
+      { status: 500 }
+    );
   }
 }

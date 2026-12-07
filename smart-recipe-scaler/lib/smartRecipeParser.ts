@@ -1,6 +1,11 @@
-import { extractRecipeFromText } from './recipeEngine';
+import {
+  extractRecipeFromText,
+  extractRecipeTitleFromText,
+  splitStepHeadingAndBody,
+} from './recipeEngine';
 
 export interface SmartParsedRecipe {
+  title: string;
   ingredients: string[];
   equipment: string[];
   steps: string[];
@@ -48,10 +53,10 @@ export function cleanOcrNoise(rawText: string): string {
     )
     .filter((line) => {
       if (!line) return false;
+      if (/^0?\d{1,2}$/.test(line)) return true;
       const hebrewChars = (line.match(/[א-ת]/g) || []).length;
       const digits = (line.match(/\d/g) || []).length;
       if (hebrewChars < 2 && digits === 0) return false;
-      if (/^מתכון\s+ל[א-ת\s"']{2,35}$/.test(line) && !/\d/.test(line)) return false;
       return true;
     });
 
@@ -67,11 +72,13 @@ function isNoteText(text: string): boolean {
 function looksLikeStructuredItemLine(line: string): boolean {
   const clean = line.replace(/^[•*\-–—]+\s*/, '').trim();
   if (!clean) return false;
+  if (/^0?\d{1,2}$/.test(clean)) return true;
   if (/^(?:\d+[.)]|[-*•])\s*/.test(line)) return true;
   if (new RegExp('^' + NUMBER_WORDS + '(?:\\s|$|/|[*xX×])', 'i').test(clean)) return true;
   if (new RegExp('^' + UNIT_WORDS + '(?:\\s|$)', 'i').test(clean)) return true;
   if (STANDALONE_EQUIPMENT_RE.test(clean)) return true;
   if (/^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|אופן ההכנה|שלבי הכנה|הוראות הכנה)\s*:?/i.test(clean)) return true;
+  if (splitStepHeadingAndBody(clean).heading !== null) return true;
   return false;
 }
 
@@ -88,7 +95,7 @@ function mergeStoryLines(lines: string[]): string[] {
 
     const prev = merged[merged.length - 1];
     const prevEndsPunct = /[.!?]$/.test(prev);
-    const prevIsHeader = /:$/.test(prev) && prev.length <= 40;
+    const prevIsHeader = /:$/.test(prev) && prev.length <= 45;
     const prevIsStructured = looksLikeStructuredItemLine(prev);
     const currIsStructured = looksLikeStructuredItemLine(line);
     const currStartsAction =
@@ -120,7 +127,7 @@ function splitIntoSentences(lines: string[]): string[] {
       continue;
     }
     const parts = line
-      .split(/(?<=[.!?])\s+|(?=\b(?:אפשר\s+להוסיף|אפשר\s+להחליף|אני\s+שמתי|במקום\s+[א-ת]+\s+אפשר|לא\s+צריכים?\s+להיות|רק\s+לוודא)\b)/)
+      .split(/(?=\b(?:אפשר\s+להוסיף|אפשר\s+להחליף|אני\s+שמתי|במקום\s+[א-ת]+\s+אפשר|לא\s+צריכים?\s+להיות|רק\s+לוודא)\b)/)
       .map((s) => s.trim())
       .filter(Boolean);
     out.push(...parts);
@@ -230,6 +237,7 @@ export function extractEquipmentFromText(text: string): string[] {
     { regex: /\b(קערת\s+(?:ערבוב|מיקסר|הגשה))\b/g },
     { regex: /\bקערה\b/g, fallbackLabel: 'קערה' },
     { regex: /\bנייר\s+אפייה\b/g, fallbackLabel: 'נייר אפייה' },
+    { regex: /\bנייר\s+סופג\b/g, fallbackLabel: 'נייר סופג' },
     { regex: /\bרדיד\s+אלומיניום\b/g, fallbackLabel: 'רדיד אלומיניום' },
     { regex: /\bניילון\s+נצמד\b/g, fallbackLabel: 'ניילון נצמד' },
     { regex: /\bמטרפה\b/g, fallbackLabel: 'מטרפה' },
@@ -263,6 +271,8 @@ export function extractEquipmentFromText(text: string): string[] {
 
 export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   const cleaned = cleanOcrNoise(rawInput);
+  const title = extractRecipeTitleFromText(cleaned);
+
   const rawLines = cleaned
     .split('\n')
     .map((l) => l.trim())
@@ -310,9 +320,13 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   });
 
   if (steps.length === 0 && recipeSentences.length > 0) {
-    steps = recipeSentences
-      .map((s) => s.replace(/^\d+[.)]\s*/, '').trim())
-      .filter((s) => s.length >= 4 && !ingredients.includes(s));
+    for (const s of recipeSentences) {
+      const cleanS = s.replace(/^\d+[.)]\s*/, '').trim();
+      if (cleanS.length < 4 || ingredients.includes(cleanS) || cleanS === title) continue;
+      const split = splitStepHeadingAndBody(cleanS);
+      if (split.heading) steps.push('### ' + split.heading);
+      if (split.body) steps.push(split.body);
+    }
   }
 
   const detectedEquip = extractEquipmentFromText(recipeSentences.join('\n'));
@@ -324,6 +338,7 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   }
 
   return {
+    title,
     ingredients,
     equipment,
     steps,
