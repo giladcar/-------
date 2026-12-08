@@ -13,6 +13,7 @@ export interface SmartParsedRecipe {
 }
 
 const NOTE_PATTERNS: RegExp[] = [
+  /^(?:ה?שימוש\s+בכוס(?:ות)?\s+מידה|כוס(?:ות)?\s+מידה\s+(?:של\s+)?\d+|מידות\s+המתכון|המתכון\s+נמדד\s+בכוס)/i,
   /^(?:הערה|הערות|טיפ|טיפים|שימו לב|שים לב|שדרוג|המלצה|המלצות|בונוס|חשוב לדעת)\s*[:\-–]?/i,
   /(?:אני\s+שמתי|שמתי\s+במקום|השתמשתי\s+ב|אפשר\s+להחליף|ניתן\s+להחליף|במקום\s+[^,.]{2,25}\s+(?:אפשר|ניתן|שמתי))/i,
   /(?:אפשר\s+לעשות\s+את\s+זה|אפשר\s+להוסיף|ניתן\s+להוסיף|אפשר\s+גם|אפשר\s+בלי|אפשר\s+עם)/i,
@@ -61,6 +62,26 @@ export function cleanOcrNoise(rawText: string): string {
     });
 
   return lines.join('\n');
+}
+
+function isEquipmentSpecLine(line: string): boolean {
+  const clean = line.replace(/^[•*\-–—\d.)]+\s*/, '').trim();
+  if (!clean || clean.length > 120) return false;
+  if (STANDALONE_EQUIPMENT_RE.test(clean)) return true;
+
+  const startsWithTool = new RegExp(
+    '^(?:' +
+      NUMBER_WORDS +
+      '\\s+)?(?:תבנית|תבניות|סיר|סירים|מחבת|מחבתות|קערה|קערות|קערת|מטרפה|בלון\\s+הקצפה|לקקן|מערוך|פומפייה|מסננת|קרש\\s+חיתוך|מיקסר|בלנדר|מעבד\\s+מזון|נייר\\s+אפייה|רדיד\\s+אלומיניום)\\b',
+    'i'
+  ).test(clean);
+
+  const hasActiveCookingVerb =
+    /(?:להקציף|מקציפים|לערבב|מערבבים|לאפות|אופים|לטגן|מטגנים|לבשל|מבשלים|להרתיח|מרתיחים|לשפוך|שופכים|לצקת|יוצקים|להוסיף|מוסיפים|להניח\s+את|לשים\s+את|לחמם|מחממים|לחתוך|חותכים|לקצוץ|קוצצים)/i.test(
+      clean
+    );
+
+  return startsWithTool && !hasActiveCookingVerb;
 }
 
 function isNoteText(text: string): boolean {
@@ -353,7 +374,7 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   const standaloneTools: string[] = [...explicitEquipment];
   ingredients = ingredients.filter((ing) => {
     const cleanIng = ing.replace(/^[•*\-–—]+\s*/, '').trim();
-    if (STANDALONE_EQUIPMENT_RE.test(cleanIng)) {
+    if (STANDALONE_EQUIPMENT_RE.test(cleanIng) || isEquipmentSpecLine(cleanIng)) {
       const formattedTool = /^\d{2}\s*[*xX×]\s*\d{2}/.test(cleanIng) ? 'תבנית ' + cleanIng : cleanIng;
       if (!standaloneTools.includes(formattedTool)) standaloneTools.push(formattedTool);
       return false;
@@ -370,6 +391,51 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
       if (split.body) steps.push(split.body);
     }
   }
+
+  // סינון שלבים שהם בפועל הערות מידה או מפרט תבניות וכלים
+  const cleanedSteps: string[] = [];
+  for (const stepLine of steps) {
+    const cleanStep = stepLine.replace(/^\d+[.)]\s*/, '').trim();
+    if (!cleanStep) continue;
+
+    if (cleanStep.startsWith('### ')) {
+      cleanedSteps.push(cleanStep);
+      continue;
+    }
+
+    if (isNoteText(cleanStep)) {
+      const cleanNote = cleanStep
+        .replace(/^(?:הערה|הערות|טיפ|טיפים|שימו לב|שים לב|שדרוג|המלצה)\s*[:\-–]\s*/i, '')
+        .trim();
+      if (cleanNote && !notes.includes(cleanNote)) {
+        notes.push(cleanNote);
+      }
+      continue;
+    }
+
+    if (isEquipmentSpecLine(cleanStep)) {
+      const toolsInLine = extractEquipmentFromText(cleanStep);
+      if (toolsInLine.length > 0) {
+        for (const t of toolsInLine) {
+          if (!standaloneTools.some((existing) => existing === t || existing.startsWith(t + ' '))) {
+            standaloneTools.push(t);
+          }
+        }
+      } else if (!standaloneTools.includes(cleanStep)) {
+        standaloneTools.push(cleanStep);
+      }
+      continue;
+    }
+
+    cleanedSteps.push(stepLine);
+  }
+
+  // הסרת כותרות משנה (###) שנותרו ריקות לאחר סינון השלבים
+  steps = cleanedSteps.filter((line, idx, arr) => {
+    if (!line.startsWith('### ')) return true;
+    const next = arr[idx + 1];
+    return Boolean(next && !next.startsWith('### '));
+  });
 
   const detectedEquip = extractEquipmentFromText(recipeSentences.join('\n'));
   const equipment = [...standaloneTools];

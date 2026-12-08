@@ -16,13 +16,16 @@ const CATEGORY_ICONS: Record<PrepTaskItem['category'], string> = {
   'הכנות מקדימות נוספות': '🥣',
 };
 
+const ACTIVE_COOKING_STEP_RE =
+  /(?:להקציף|מקציפים|לערבב|מערבבים|לאפות|אופים|לטגן|מטגנים|לבשל|מבשלים|להרתיח|מרתיחים|לשפוך|שופכים|לצקת|יוצקים|לקפל|מקפלים|ללוש|לשים|לרדד|מרדדים|בקערת\s+מיקסר|בלון\s+הקצפה|מהירות\s+גבוהה|עד\s+שהתערובת|כוס\s+מידה)/i;
+
 export default function PrepChecklistCard({
   steps,
   ingredients,
   darkMode,
 }: PrepChecklistCardProps) {
   const prepTasks = useMemo(
-    () => extractPrepChecklist(steps, ingredients),
+    () => extractPrepChecklist(steps, ingredients).filter((task) => task.category === 'חימום מוקדם' || !ACTIVE_COOKING_STEP_RE.test(task.text)),
     [steps, ingredients]
   );
 
