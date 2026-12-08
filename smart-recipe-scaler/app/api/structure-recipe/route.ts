@@ -1,3 +1,4 @@
+import { geminiGenerateContentFetch } from '@/lib/geminiResilient';
 import { NextResponse } from 'next/server';
 import { parseRecipeAndNotes } from '@/lib/smartRecipeParser';
 
@@ -44,7 +45,7 @@ export async function POST(request: Request) {
       '[https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=](https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=)' +
       encodeURIComponent(apiKey);
 
-    const response = await fetch(geminiUrl, {
+    const response = await geminiGenerateContentFetch(geminiUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

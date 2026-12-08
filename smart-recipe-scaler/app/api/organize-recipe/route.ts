@@ -1,74 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { callGeminiWithRetryAndFallback } from '@/lib/geminiResilient';
 
 export const maxDuration = 30;
-
-async function callGeminiAutoModel(apiKey: string, requestBody: Record<string, unknown>) {
-  const baseUrl = 'https://generativelanguage.googleapis.com/v1beta';
-
-  // ניסיון ראשון עם הכינוי הרשמי למודל ה-Flash העדכני ביותר
-  let res = await fetch(
-    baseUrl + '/models/gemini-flash-latest:generateContent?key=' + apiKey,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody),
-    }
-  );
-
-  if (res.status !== 404) {
-    return res;
-  }
-
-  // במקרה של 404 — שליפת רשימת המודלים הפעילים בחשבון ובחירת מודל Flash נתמך אוטומטית
-  const listRes = await fetch(baseUrl + '/models?key=' + apiKey);
-  if (!listRes.ok) {
-    return res;
-  }
-
-  const listData = await listRes.json();
-  const models: Array<{ name?: string; supportedGenerationMethods?: string[] }> =
-    Array.isArray(listData?.models) ? listData.models : [];
-
-  const validFlashModels = models
-    .filter((m) => {
-      const name = (m.name || '').toLowerCase();
-      const methods = m.supportedGenerationMethods || [];
-      return (
-        methods.includes('generateContent') &&
-        name.includes('gemini') &&
-        name.includes('flash') &&
-        !name.includes('tts') &&
-        !name.includes('image') &&
-        !name.includes('audio') &&
-        !name.includes('embedding')
-      );
-    })
-    .sort((a, b) => {
-      const aName = (a.name || '').toLowerCase();
-      const bName = (b.name || '').toLowerCase();
-      const aLite = aName.includes('lite') ? 1 : 0;
-      const bLite = bName.includes('lite') ? 1 : 0;
-      if (aLite !== bLite) return aLite - bLite;
-      return bName.localeCompare(aName);
-    });
-
-  const chosenModel = validFlashModels[0]?.name;
-  if (!chosenModel) {
-    return res;
-  }
-
-  const modelPath = chosenModel.startsWith('models/') ? chosenModel : 'models/' + chosenModel;
-  res = await fetch(
-    baseUrl + '/' + modelPath + ':generateContent?key=' + apiKey,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody),
-    }
-  );
-
-  return res;
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -111,18 +44,28 @@ export async function POST(req: NextRequest) {
       'טקסט המתכון לסידור:\n' +
       rawText.slice(0, 24000);
 
-    const geminiRes = await callGeminiAutoModel(apiKey, {
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.1,
+    const geminiRes = await callGeminiWithRetryAndFallback(
+      apiKey,
+      {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.1,
+        },
       },
-    });
+      'gemini-flash-latest'
+    );
 
     if (!geminiRes.ok) {
+      if (geminiRes.status === 503 || geminiRes.status === 429) {
+        return NextResponse.json(
+          { error: 'שרתי ה-AI של Google עמוסים כרגע באופן זמני. המתן 3 שניות ולחץ שוב.' },
+          { status: 503 }
+        );
+      }
       const errText = await geminiRes.text();
       return NextResponse.json(
-        { error: 'שגיאה בתקשורת מול שירות ה-AI (' + geminiRes.status + '). ' + errText.slice(0, 140) },
+        { error: 'שגיאה בתקשורת מול שירות ה-AI (' + geminiRes.status + '). ' + errText.slice(0, 120) },
         { status: 502 }
       );
     }
