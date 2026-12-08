@@ -1,32 +1,6 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
-import {
-  DietMode,
-  TempUnit,
-  MeasureSystem,
-  parseAndScaleLine,
-  extractTimersFromStep,
-  formatStepTemperatures,
-  getAirFryerHint,
-  splitStepHeadingAndBody,
-  cleanDetectedRecipeTitle,
-} from '@/lib/recipeEngine';
-import { parseRecipeAndNotes } from '@/lib/smartRecipeParser';
-import { ConversionUnit, convertIngredientLine } from '@/lib/unitConverter';
-import { ActiveTimersPanel, ActiveTimerItem } from '@/components/ActiveTimersPanel';
-import { GlobalUnitBar, IngredientUnitSelect } from '@/components/UnitConversionControls';
-import RecipeScreenshotsImporter, { StructuredImageResult } from '@/components/RecipeScreenshotsImporter';
-import SmartGroceryDrawer from '@/components/SmartGroceryDrawer';
-import PrepChecklistCard from '@/components/PrepChecklistCard';
-import RecipeBookVault from '@/components/RecipeBookVault';
-import {
-  DEFAULT_CATEGORIES,
-  SavedRecipeItem,
-  loadSavedRecipes,
-  persistSavedRecipes,
-} from '@/lib/recipeBook';
-import { SavedGroceryRecipe } from '@/lib/groceryAndPrep';
 
 const GROCERY_STORAGE_KEY = 'smart_recipe_grocery_recipes_v1';
 
@@ -190,6 +164,19 @@ async function fetchFromUserBrowser(
   });
 }
 
+import { DietMode, MeasureSystem, TempUnit, cleanDetectedRecipeTitle, parseAndScaleLine, extractTimersFromStep, getAirFryerHint, splitStepHeadingAndBody, formatStepTemperatures } from '@/lib/recipeEngine';
+import { ConversionUnit, convertIngredientLine } from '@/lib/unitConverter';
+import { ActiveTimerItem, ActiveTimersPanel } from '@/components/ActiveTimersPanel';
+import { FinishedTimerItem, formatReminderLabel, getReminderOptionsForSeconds, getLogicalDefaultReminderMinutes, formatCountdownClock, TimerActionToast, TimerFinishedModal } from '@/lib/timerUiHelpers';
+import { SavedRecipeItem, loadSavedRecipes, persistSavedRecipes, DEFAULT_CATEGORIES } from '@/lib/recipeBook';
+import { SavedGroceryRecipe } from '@/lib/groceryAndPrep';
+import { parseRecipeAndNotes } from '@/lib/smartRecipeParser';
+import RecipeScreenshotsImporter, { StructuredImageResult } from '@/components/RecipeScreenshotsImporter';
+import RecipeBookVault from '@/components/RecipeBookVault';
+import { GlobalUnitBar, IngredientUnitSelect } from '@/components/UnitConversionControls';
+import PrepChecklistCard from '@/components/PrepChecklistCard';
+import SmartGroceryDrawer from '@/components/SmartGroceryDrawer';
+
 export default function Home() {
   const [darkMode, setDarkMode] = useState(false);
   const [cookingMode, setCookingMode] = useState(false);
@@ -244,6 +231,8 @@ export default function Home() {
   const [activeTimers, setActiveTimers] = useState<ActiveTimerItem[]>([]);
   const [stepReminderPrefs, setStepReminderPrefs] = useState<Record<string, number>>({});
   const [timerToast, setTimerToast] = useState<string | null>(null);
+  const [timerToastType, setTimerToastType] = useState<'start' | 'pause' | 'stop'>('start');
+  const [finishedModalTimers, setFinishedModalTimers] = useState<FinishedTimerItem[]>([]);
 
   // רשימת קניות והעתקה
   const [isGroceryOpen, setIsGroceryOpen] = useState(false);
@@ -437,6 +426,20 @@ export default function Home() {
     }
   };
 
+  const triggerTimerToast = (msg: string, type: 'start' | 'pause' | 'stop' = 'start') => {
+    setTimerToastType(type);
+    setTimerToast(msg);
+  };
+
+  // סגירה אוטומטית של הודעת הטיימר הקופצת לאחר 5 שניות
+  useEffect(() => {
+    if (!timerToast) return;
+    const autoClose = setTimeout(() => {
+      setTimerToast(null);
+    }, 5000);
+    return () => clearTimeout(autoClose);
+  }, [timerToast]);
+
   // ספירה לאחור של טיימרים + תזכורת נפרדת לכל טיימר
   useEffect(() => {
     if (activeTimers.length === 0) return;
@@ -456,13 +459,26 @@ export default function Home() {
           if (reminderSec > 0 && nextRemaining === reminderSec && !earlyTriggered) {
             earlyTriggered = true;
             playBeep(false);
-            setTimerToast('🔔 תזכורת (' + originPrefix + '): נותרו עוד ' + t.reminderMinutes + ' דק׳ לטיימר "' + t.label + '"!');
+            triggerTimerToast(
+              '🔔 תזכורת (' +
+                originPrefix +
+                '): נותרו עוד ' +
+                formatReminderLabel(t.reminderMinutes) +
+                ' לטיימר "' +
+                t.label +
+                '"!',
+              'pause'
+            );
           }
 
           if (nextRemaining === 0 && !finishedTriggered) {
             finishedTriggered = true;
             playBeep(true);
-            setTimerToast('⏰ הסתיים הטיימר (' + originPrefix + '): "' + t.label + '"!');
+            setFinishedModalTimers((prevFinished) =>
+              prevFinished.some((item) => item.id === t.id)
+                ? prevFinished
+                : [...prevFinished, { id: t.id, name: t.label }]
+            );
           }
 
           return {
@@ -798,7 +814,11 @@ export default function Home() {
 
   // הפעלת טיימר משלב מתכון
   const handleStartTimer = (timerId: string, label: string, seconds: number, stepNumber: number) => {
-    const reminderMin = stepReminderPrefs[timerId] ?? 1;
+    const validOptions = getReminderOptionsForSeconds(seconds);
+    const defaultRem = getLogicalDefaultReminderMinutes(seconds);
+    const rawPref = stepReminderPrefs[timerId] ?? defaultRem;
+    const reminderMin = validOptions.some((o) => o.value === rawPref) ? rawPref : 0;
+
     setActiveTimers((prev) => {
       const exists = prev.find((t) => t.id === timerId);
       if (exists) {
@@ -831,6 +851,8 @@ export default function Home() {
         },
       ];
     });
+
+    triggerTimerToast('הטיימר "' + label + '" הופעל', 'start');
   };
 
   // הוספת טיימר מותאם אישית של המשתמש
@@ -850,6 +872,60 @@ export default function Home() {
       },
       ...prev,
     ]);
+
+    triggerTimerToast('הטיימר "' + label + '" הופעל', 'start');
+  };
+
+  const handleToggleTimerById = (id: string) => {
+    const target = activeTimers.find((t) => t.id === id);
+    if (!target) return;
+    if (target.remainingSeconds === 0) {
+      handleRemoveTimerById(id);
+      return;
+    }
+    const willRun = !target.isRunning;
+    setActiveTimers((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, isRunning: willRun } : t))
+    );
+    triggerTimerToast(
+      'הטיימר "' + target.label + '" ' + (willRun ? 'הופעל' : 'הושהה'),
+      willRun ? 'start' : 'pause'
+    );
+  };
+
+  const handleResetTimerById = (id: string) => {
+    const target = activeTimers.find((t) => t.id === id);
+    setActiveTimers((prev) =>
+      prev.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              remainingSeconds: t.totalSeconds,
+              isRunning: false,
+              earlyAlertTriggered: false,
+              finishedAlertTriggered: false,
+            }
+          : t
+      )
+    );
+    setFinishedModalTimers((prev) => prev.filter((item) => item.id !== id));
+    if (target) {
+      triggerTimerToast('הטיימר "' + target.label + '" אופס', 'pause');
+    }
+  };
+
+  const handleRemoveTimerById = (id: string) => {
+    const target = activeTimers.find((t) => t.id === id);
+    setActiveTimers((prev) => prev.filter((t) => t.id !== id));
+    setFinishedModalTimers((prev) => prev.filter((item) => item.id !== id));
+    if (target) {
+      triggerTimerToast('הטיימר "' + target.label + '" נסגר', 'stop');
+    }
+  };
+
+  const handleConfirmFinishedTimer = (id: string) => {
+    setFinishedModalTimers((prev) => prev.filter((item) => item.id !== id));
+    setActiveTimers((prev) => prev.filter((t) => t.id !== id));
   };
 
   // מעבר מבוקר למצב בישול / יציאה ממצב בישול עם שאלת אישור אם יש טיימרים רצים
@@ -1327,50 +1403,15 @@ export default function Home() {
             darkMode={darkMode}
           />
         )}
-                  className={
-                    'px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold border transition-all cursor-pointer ' +
-                    (darkMode
-                      ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
-                      : 'bg-stone-100 border-stone-300 text-stone-800 hover:bg-stone-200')
-                  }
-                >
-                  ✕ סגור וחזור למתכונים
-                </button>
-              </div>
-
-              <div className="w-full flex-1 [&>*]:w-full [&>*]:max-w-none [&>*]:min-h-[calc(100vh-145px)]">
-                <CloudSyncManager darkMode={darkMode} />
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* מרכז טיימרים במצב בישול */}
         {cookingMode && (
           <ActiveTimersPanel
             timers={activeTimers}
             darkMode={darkMode}
-            onToggleTimer={(id) =>
-              setActiveTimers((prev) =>
-                prev.map((t) => (t.id === id ? { ...t, isRunning: !t.isRunning } : t))
-              )
-            }
-            onResetTimer={(id) =>
-              setActiveTimers((prev) =>
-                prev.map((t) =>
-                  t.id === id
-                    ? {
-                        ...t,
-                        remainingSeconds: t.totalSeconds,
-                        isRunning: false,
-                        earlyAlertTriggered: false,
-                        finishedAlertTriggered: false,
-                      }
-                    : t
-                )
-              )
-            }
-            onRemoveTimer={(id) => setActiveTimers((prev) => prev.filter((t) => t.id !== id))}
+            onToggleTimer={handleToggleTimerById}
+            onResetTimer={handleResetTimerById}
+            onRemoveTimer={handleRemoveTimerById}
             onUpdateReminder={(id, reminderMinutes) =>
               setActiveTimers((prev) =>
                 prev.map((t) =>
@@ -1382,19 +1423,10 @@ export default function Home() {
           />
         )}
 
-        {/* התראת טיימר צפה במצב בישול */}
-        {cookingMode && timerToast && (
-          <div className="flex items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 text-white text-xs font-extrabold shadow-md">
-            <span>{timerToast}</span>
-            <button type="button" onClick={() => setTimerToast(null)} className="px-2.5 py-1 bg-black/20 hover:bg-black/30 rounded-lg">
-              סגור
-            </button>
-          </div>
-        )}
 
         {/* כרטיסיית ייבוא וחילוץ חכם */}
         {!cookingMode && (
-          <section ref={extractorSectionRef} className="scroll-mt-4 " + {'p-3.5 sm:p-4 rounded-2xl border space-y-3 ' + cardClass}>
+          <section ref={extractorSectionRef} className={'scroll-mt-4 p-3.5 sm:p-4 rounded-2xl border space-y-3 ' + cardClass}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span className={'text-xs font-black tracking-wide ' + (darkMode ? 'text-orange-400' : 'text-orange-700')}>
@@ -2165,12 +2197,114 @@ export default function Home() {
                               {cookingMode && entry.timers.length > 0 && (
                                 <div className="mt-2.5 mr-8 flex flex-wrap items-center gap-2">
                                   {entry.timers.map((tm) => {
-                                    const selectedReminder = stepReminderPrefs[tm.id] ?? 1;
+                                    const activeMatch = activeTimers.find((t) => t.id === tm.id);
+                                    const validOptions = getReminderOptionsForSeconds(tm.seconds);
+                                    const defaultRem = getLogicalDefaultReminderMinutes(tm.seconds);
+                                    const rawPref = activeMatch
+                                      ? activeMatch.reminderMinutes
+                                      : stepReminderPrefs[tm.id] ?? defaultRem;
+                                    const selectedReminder = validOptions.some((o) => o.value === rawPref)
+                                      ? rawPref
+                                      : 0;
+
+                                    if (activeMatch) {
+                                      const isDone = activeMatch.remainingSeconds === 0;
+                                      return (
+                                        <div
+                                          key={tm.id}
+                                          className={
+                                            'inline-flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl border-2 text-xs shadow-xs ' +
+                                            (isDone
+                                              ? 'bg-red-500/15 border-red-500 text-red-700 dark:text-red-300'
+                                              : darkMode
+                                              ? 'bg-slate-900 border-amber-500/70 text-amber-200'
+                                              : 'bg-amber-100/90 border-amber-400 text-amber-950')
+                                          }
+                                        >
+                                          <span className="font-black flex items-center gap-1.5">
+                                            <span>{activeMatch.isRunning ? '⏱️' : isDone ? '⏰' : '⏸️'}</span>
+                                            <span>{tm.label}:</span>
+                                            <span
+                                              dir="ltr"
+                                              className="font-mono text-sm px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-black"
+                                            >
+                                              {formatCountdownClock(activeMatch.remainingSeconds)}
+                                            </span>
+                                          </span>
+
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            {!isDone && (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleToggleTimerById(tm.id)}
+                                                className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-extrabold text-[11px] shadow-2xs cursor-pointer"
+                                              >
+                                                {activeMatch.isRunning ? '⏸️ השהה' : '▶️ המשך'}
+                                              </button>
+                                            )}
+
+                                            <button
+                                              type="button"
+                                              onClick={() => handleResetTimerById(tm.id)}
+                                              className={
+                                                'px-2.5 py-1 rounded-lg border font-bold text-[11px] cursor-pointer ' +
+                                                (darkMode
+                                                  ? 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
+                                                  : 'bg-white border-amber-300 text-stone-800 hover:bg-amber-50')
+                                              }
+                                            >
+                                              🔄 איפוס
+                                            </button>
+
+                                            <button
+                                              type="button"
+                                              onClick={() => handleRemoveTimerById(tm.id)}
+                                              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-[11px] shadow-2xs cursor-pointer"
+                                            >
+                                              ✕ סגור טיימר
+                                            </button>
+                                          </div>
+
+                                          {validOptions.length > 1 && (
+                                            <label className="flex items-center gap-1 text-[11px] font-semibold">
+                                              <span>🔔</span>
+                                              <select
+                                                value={selectedReminder}
+                                                onChange={(e) => {
+                                                  const val = Number(e.target.value);
+                                                  setStepReminderPrefs((prev) => ({ ...prev, [tm.id]: val }));
+                                                  setActiveTimers((prev) =>
+                                                    prev.map((t) =>
+                                                      t.id === tm.id
+                                                        ? { ...t, reminderMinutes: val, earlyAlertTriggered: false }
+                                                        : t
+                                                    )
+                                                  );
+                                                }}
+                                                className={
+                                                  'px-1.5 py-0.5 rounded-md border text-[11px] ' +
+                                                  (darkMode
+                                                    ? 'bg-slate-900 border-slate-600 text-white'
+                                                    : 'bg-white border-amber-300 text-stone-900')
+                                                }
+                                              >
+                                                {validOptions.map((opt) => (
+                                                  <option key={opt.value} value={opt.value}>
+                                                    {opt.label}
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </label>
+                                          )}
+                                        </div>
+                                      );
+                                    }
+
                                     return (
                                       <div
                                         key={tm.id}
                                         className={
-                                          'inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs ' +
+                                          'inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl border text-xs ' +
                                           (darkMode
                                             ? 'bg-amber-950/60 border-amber-700 text-amber-200'
                                             : 'bg-amber-50 border-amber-300 text-amber-950')
@@ -2178,34 +2312,43 @@ export default function Home() {
                                       >
                                         <button
                                           type="button"
-                                          onClick={() => handleStartTimer(tm.id, tm.label, tm.seconds, entry.stepNumber)}
+                                          onClick={() =>
+                                            handleStartTimer(tm.id, tm.label, tm.seconds, entry.stepNumber)
+                                          }
                                           className="font-extrabold hover:underline flex items-center gap-1 cursor-pointer"
                                         >
                                           ⏱️ הפעל טיימר: {tm.label}
                                         </button>
-                                        <span className="opacity-40">|</span>
-                                        <label className="flex items-center gap-1 text-[11px] font-semibold">
-                                          <span>🔔 תזכורת:</span>
-                                          <select
-                                            value={selectedReminder}
-                                            onChange={(e) =>
-                                              setStepReminderPrefs((prev) => ({
-                                                ...prev,
-                                                [tm.id]: Number(e.target.value),
-                                              }))
-                                            }
-                                            className={
-                                              'px-1.5 py-0.5 rounded-md border text-[11px] ' +
-                                              (darkMode ? 'bg-slate-900 border-slate-600 text-white' : 'bg-white border-amber-300 text-stone-900')
-                                            }
-                                          >
-                                            <option value={0}>ללא</option>
-                                            <option value={1}>1 דק׳ לפני</option>
-                                            <option value={2}>2 דק׳ לפני</option>
-                                            <option value={3}>3 דק׳ לפני</option>
-                                            <option value={5}>5 דק׳ לפני</option>
-                                          </select>
-                                        </label>
+
+                                        {validOptions.length > 1 && (
+                                          <>
+                                            <span className="opacity-40">|</span>
+                                            <label className="flex items-center gap-1 text-[11px] font-semibold">
+                                              <span>🔔 תזכורת:</span>
+                                              <select
+                                                value={selectedReminder}
+                                                onChange={(e) =>
+                                                  setStepReminderPrefs((prev) => ({
+                                                    ...prev,
+                                                    [tm.id]: Number(e.target.value),
+                                                  }))
+                                                }
+                                                className={
+                                                  'px-1.5 py-0.5 rounded-md border text-[11px] ' +
+                                                  (darkMode
+                                                    ? 'bg-slate-900 border-slate-600 text-white'
+                                                    : 'bg-white border-amber-300 text-stone-900')
+                                                }
+                                              >
+                                                {validOptions.map((opt) => (
+                                                  <option key={opt.value} value={opt.value}>
+                                                    {opt.label}
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </label>
+                                          </>
+                                        )}
                                       </div>
                                     );
                                   })}
@@ -2467,6 +2610,18 @@ export default function Home() {
           </div>
         </div>
       )}
+          {/* הודעה קופצת אוטומטית ל-5 שניות בהפעלה / השהיה / סגירת טיימר */}
+      <TimerActionToast
+        message={timerToast}
+        type={timerToastType}
+        onClose={() => setTimerToast(null)}
+      />
+
+      {/* חלונית קופצת בסיום טיימר עם כפתור אישור וסגירה */}
+      <TimerFinishedModal
+        finishedTimers={finishedModalTimers}
+        onConfirmAndCloseTimer={handleConfirmFinishedTimer}
+      />
     </main>
   );
 }

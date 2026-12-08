@@ -1,7 +1,11 @@
 'use client';
+import { formatSecondsClock } from '@/lib/timerUiHelpers';
 
 import React, { useState } from 'react';
-import { formatSecondsClock } from '@/lib/recipeEngine';
+import {
+  getReminderOptionsForSeconds,
+  getLogicalDefaultReminderMinutes,
+} from '@/lib/timerUiHelpers';
 
 export interface ActiveTimerItem {
   id: string;
@@ -46,6 +50,14 @@ export function ActiveTimersPanel({
     timer: ActiveTimerItem;
   } | null>(null);
 
+    const customTotalSeconds =
+    Math.max(0, parseInt(customMinutes || '0', 10) || 0) * 60 +
+    Math.max(0, Math.min(59, parseInt(customSeconds || '0', 10) || 0));
+  const validCustomReminderOptions = getReminderOptionsForSeconds(customTotalSeconds || 600);
+  const effectiveCustomReminder = validCustomReminderOptions.some((o) => o.value === customReminder)
+    ? customReminder
+    : getLogicalDefaultReminderMinutes(customTotalSeconds || 600);
+
   const handleCreateCustom = (e: React.FormEvent) => {
     e.preventDefault();
     const mins = Math.max(0, parseInt(customMinutes || '0', 10) || 0);
@@ -61,7 +73,7 @@ export function ActiveTimersPanel({
         ? mins + ' דקות'
         : secs + ' שניות');
 
-    onAddCustomTimer(finalLabel, total, customReminder);
+    onAddCustomTimer(finalLabel, total, effectiveCustomReminder);
     setCustomLabel('');
     setShowCustomForm(false);
   };
@@ -169,18 +181,18 @@ export function ActiveTimersPanel({
           <div className="sm:col-span-2">
             <label className="text-[11px] font-bold block mb-1">🔔 תזכורת</label>
             <select
-              value={customReminder}
+              value={effectiveCustomReminder}
               onChange={(e) => setCustomReminder(Number(e.target.value))}
               className={
                 'w-full px-2 py-1.5 rounded-lg border text-xs ' +
                 (darkMode ? 'bg-slate-900 border-slate-600 text-white' : 'bg-stone-50 border-stone-300 text-stone-900')
               }
             >
-              <option value={0}>ללא</option>
-              <option value={1}>1 דק׳ לפני</option>
-              <option value={2}>2 דק׳ לפני</option>
-              <option value={3}>3 דק׳ לפני</option>
-              <option value={5}>5 דק׳ לפני</option>
+              {validCustomReminderOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -285,11 +297,11 @@ export function ActiveTimersPanel({
                       (darkMode ? 'bg-slate-900 border-slate-600 text-white' : 'bg-stone-50 border-stone-300 text-stone-900')
                     }
                   >
-                    <option value={0}>ללא תזכורת</option>
-                    <option value={1}>1 דק׳ לפני</option>
-                    <option value={2}>2 דק׳ לפני</option>
-                    <option value={3}>3 דק׳ לפני</option>
-                    <option value={5}>5 דק׳ לפני</option>
+                    {getReminderOptionsForSeconds(timer.totalSeconds).map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
