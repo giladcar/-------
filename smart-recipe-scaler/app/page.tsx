@@ -231,6 +231,11 @@ export default function Home() {
   const [activeTimers, setActiveTimers] = useState<ActiveTimerItem[]>([]);
   const [stepReminderPrefs, setStepReminderPrefs] = useState<Record<string, number>>({});
   const [timerToast, setTimerToast] = useState<string | null>(null);
+  const [isOrganizingAi, setIsOrganizingAi] = useState<boolean>(false);
+  const [aiOrganizeFeedback, setAiOrganizeFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [timerToastType, setTimerToastType] = useState<'start' | 'pause' | 'stop'>('start');
   const [finishedModalTimers, setFinishedModalTimers] = useState<FinishedTimerItem[]>([]);
 
@@ -926,6 +931,62 @@ export default function Home() {
   const handleConfirmFinishedTimer = (id: string) => {
     setFinishedModalTimers((prev) => prev.filter((item) => item.id !== id));
     setActiveTimers((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  // סידור וארגון ידני של המתכון בעזרת AI (לפי לחיצת משתמש בלבד)
+  const handleOrganizeWithAi = async () => {
+    const cleanText = unifiedRecipeText.trim();
+    if (!cleanText || cleanText.length < 15) {
+      setAiOrganizeFeedback({
+        type: 'error',
+        message: 'נא להזין או להדביק מתכון לפני הסידור.',
+      });
+      return;
+    }
+
+    setIsOrganizingAi(true);
+    setAiOrganizeFeedback(null);
+
+    try {
+      const res = await fetch('/api/organize-recipe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rawText: cleanText,
+          currentTitle: recipeName.trim(),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setAiOrganizeFeedback({
+          type: 'error',
+          message: data?.error || 'לא ניתן היה לסדר את המתכון עם AI כרגע.',
+        });
+        return;
+      }
+
+      applyExtractedData(
+        Array.isArray(data.ingredients) ? data.ingredients : [],
+        Array.isArray(data.steps) ? data.steps : [],
+        'סודר עם AI',
+        Array.isArray(data.notes) ? data.notes : [],
+        Array.isArray(data.equipment) ? data.equipment : [],
+        typeof data.title === 'string' && data.title ? data.title : recipeName
+      );
+
+      setAiOrganizeFeedback({
+        type: 'success',
+        message: '✨ המתכון סודר ואורגן בהצלחה!',
+      });
+    } catch {
+      setAiOrganizeFeedback({
+        type: 'error',
+        message: 'שגיאת תקשורת בעת הפנייה ל-AI.',
+      });
+    } finally {
+      setIsOrganizingAi(false);
+    }
   };
 
   // מעבר מבוקר למצב בישול / יציאה ממצב בישול עם שאלת אישור אם יש טיימרים רצים
@@ -1825,6 +1886,45 @@ export default function Home() {
                     placeholder="התחל לכתוב או להדביק כאן את המתכון שלך...&#10;&#10;המערכת תפריד אוטומטית מצרכים, כלים נדרשים, הכנות מראש, שלבי הכנה והערות."
                     className={'w-full p-3.5 rounded-xl border text-xs sm:text-sm leading-relaxed ' + inputClass}
                   />
+
+              {/* כפתור ידני לסידור המתכון בעזרת AI */}
+              {unifiedRecipeText.trim().length > 10 && (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={handleOrganizeWithAi}
+                    disabled={isOrganizingAi}
+                    className={
+                      'inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold border transition-all shadow-xs cursor-pointer disabled:opacity-60 ' +
+                      (darkMode
+                        ? 'bg-gradient-to-l from-violet-900/70 to-indigo-900/70 border-violet-500/50 text-violet-100 hover:from-violet-800/80 hover:to-indigo-800/80'
+                        : 'bg-gradient-to-l from-violet-50 to-indigo-50 border-violet-300 text-violet-900 hover:from-violet-100 hover:to-indigo-100')
+                    }
+                  >
+                    <span>{isOrganizingAi ? '⏳' : '✨'}</span>
+                    <span>
+                      {isOrganizingAi
+                        ? 'מסדר ומארגן את המתכון עם AI...'
+                        : 'המתכון לא מסודר טוב? סדר עם AI'}
+                    </span>
+                  </button>
+
+                  {aiOrganizeFeedback && (
+                    <span
+                      className={
+                        'text-xs font-bold ' +
+                        (aiOrganizeFeedback.type === 'error'
+                          ? 'text-red-500'
+                          : darkMode
+                          ? 'text-emerald-400'
+                          : 'text-emerald-700')
+                      }
+                    >
+                      {aiOrganizeFeedback.message}
+                    </span>
+                  )}
+                </div>
+              )}
                 </div>
               </div>
 
