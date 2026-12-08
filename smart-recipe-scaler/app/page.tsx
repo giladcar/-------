@@ -20,7 +20,6 @@ import RecipeScreenshotsImporter, { StructuredImageResult } from '@/components/R
 import SmartGroceryDrawer from '@/components/SmartGroceryDrawer';
 import PrepChecklistCard from '@/components/PrepChecklistCard';
 import RecipeBookVault from '@/components/RecipeBookVault';
-import SyncBackupBar from '@/components/SyncBackupBar';
 import CloudSyncManager from '@/components/CloudSyncManager';
 import {
   DEFAULT_CATEGORIES,
@@ -1291,9 +1290,52 @@ export default function Home() {
         )}
 
         {!cookingMode && topPanel === 'sync' && (
-          <div className="space-y-3">
-            <SyncBackupBar darkMode={darkMode} />
-            <CloudSyncManager darkMode={darkMode} />
+          <div
+            dir="rtl"
+            className={
+              'fixed inset-0 z-50 w-screen h-screen overflow-y-auto p-4 sm:p-6 md:p-8 transition-colors ' +
+              (darkMode ? 'bg-slate-950 text-slate-100' : 'bg-[#F7F4EF] text-stone-900')
+            }
+          >
+            <div className="w-full min-h-full flex flex-col gap-4">
+              <div
+                className={
+                  'flex flex-wrap items-center justify-between gap-3 px-5 py-4 rounded-2xl border shadow-sm ' +
+                  cardClass
+                }
+              >
+                <div className="flex items-center gap-3">
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white flex items-center justify-center text-2xl shadow-md shrink-0">
+                    🔄
+                  </span>
+                  <div>
+                    <h2 className={'text-lg sm:text-2xl font-black ' + labelTitleClass}>
+                      סנכרון וגיבוי בין מכשירים
+                    </h2>
+                    <p className={'text-xs sm:text-sm ' + mutedTextClass}>
+                      ניהול מלא של גיבויים, ייצוא וייבוא נתונים וסנכרון בין כל המכשירים שלך
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setTopPanel('none')}
+                  className={
+                    'px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold border transition-all cursor-pointer ' +
+                    (darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                      : 'bg-stone-100 border-stone-300 text-stone-800 hover:bg-stone-200')
+                  }
+                >
+                  ✕ סגור וחזור למתכונים
+                </button>
+              </div>
+
+              <div className="w-full flex-1 [&>*]:w-full [&>*]:max-w-none [&>*]:min-h-[calc(100vh-145px)]">
+                <CloudSyncManager darkMode={darkMode} />
+              </div>
+            </div>
           </div>
         )}
 

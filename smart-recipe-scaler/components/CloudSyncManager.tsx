@@ -540,7 +540,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
           <div
             onClick={(e) => e.stopPropagation()}
             className={
-              'w-full max-w-md rounded-2xl border p-5 shadow-2xl space-y-4 ' +
+              'w-full max-w-none w-full rounded-2xl border p-5 shadow-2xl space-y-4 ' +
               (darkMode
                 ? 'bg-slate-900 border-slate-700 text-slate-100'
                 : 'bg-white border-stone-200 text-stone-900')
