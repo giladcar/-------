@@ -20,7 +20,6 @@ import RecipeScreenshotsImporter, { StructuredImageResult } from '@/components/R
 import SmartGroceryDrawer from '@/components/SmartGroceryDrawer';
 import PrepChecklistCard from '@/components/PrepChecklistCard';
 import RecipeBookVault from '@/components/RecipeBookVault';
-import CloudSyncManager from '@/components/CloudSyncManager';
 import {
   DEFAULT_CATEGORIES,
   SavedRecipeItem,
@@ -204,7 +203,10 @@ export default function Home() {
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   // סרגל ניווט עליון: ספר מתכונים וסנכרון
-  const [topPanel, setTopPanel] = useState<'none' | 'vault' | 'sync'>('none');
+  const [topPanel, setTopPanel] = useState<'none' | 'vault'>('none');
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const extractorSectionRef = React.useRef<HTMLElement | null>(null);
+  const urlInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // כרטיסיית ייבוא חיצוני נפרדת (URL / תמונה / הדבקת טקסט)
   const [activeExtractor, setActiveExtractor] = useState<'none' | 'url' | 'image' | 'text'>('none');
@@ -320,6 +322,20 @@ export default function Home() {
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
   }, [hasUnsavedRecipe, hasRunningTimer]);
+
+    // ניטור בזמן אמת של חיבור לאינטרנט וסטטוס סנכרון
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setIsOnline(navigator.onLine);
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   // סנכרון מחלקת dark על אלמנט ה-HTML
   useEffect(() => {
@@ -1065,9 +1081,31 @@ export default function Home() {
   const labelTitleClass = darkMode ? 'text-slate-100' : 'text-stone-800';
   const mutedTextClass = darkMode ? 'text-slate-400' : 'text-stone-600';
 
-  const toggleExtractor = (mode: 'url' | 'image' | 'text') => {
+  const openSmartExtractor = (mode: 'url' | 'image' | 'text', forceOpen = false) => {
     setExtractFeedback(null);
-    setActiveExtractor((prev) => (prev === mode ? 'none' : mode));
+    const wasCooking = cookingMode;
+    if (wasCooking) {
+      setCookingMode(false);
+    }
+    setActiveExtractor((prev) => {
+      if (forceOpen || wasCooking) return mode;
+      return prev === mode ? 'none' : mode;
+    });
+
+    setTimeout(() => {
+      if (extractorSectionRef.current) {
+        extractorSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      if (mode === 'url' && urlInputRef.current) {
+        urlInputRef.current.focus({ preventScroll: true });
+      }
+    }, 80);
+  };
+
+  const toggleExtractor = (mode: 'url' | 'image' | 'text') => {
+    openSmartExtractor(mode, false);
   };
 
   const getHeadingBadgeIcon = (headingTitle: string) => {
@@ -1147,6 +1185,22 @@ export default function Home() {
                   <span>{deviceBadgeInfo.icon}</span>
                   <span>{deviceBadgeInfo.label}</span>
                 </span>
+                <span
+                  title={isOnline ? 'מחובר לאינטרנט — הנתונים מסונכרנים' : 'אין חיבור לאינטרנט — לא מסונכרן'}
+                  className={
+                    'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold border ' +
+                    (isOnline
+                      ? darkMode
+                        ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700/60'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                      : darkMode
+                      ? 'bg-red-950/70 text-red-300 border-red-700/60'
+                      : 'bg-red-50 text-red-800 border-red-300')
+                  }
+                >
+                  <span className={'w-1.5 h-1.5 rounded-full ' + (isOnline ? 'bg-emerald-500' : 'bg-red-500')} />
+                  <span>{isOnline ? 'מסונכרן (מחובר לאינטרנט)' : 'לא מסונכרן (אין אינטרנט)'}</span>
+                </span>
                 {hasUnsavedRecipe && (
                   <span
                     className={
@@ -1197,21 +1251,6 @@ export default function Home() {
                   }
                 >
                   📚 {deviceType === 'mobile' ? 'ספר' : 'ספר מתכונים'} ({savedRecipes.length})
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTopPanel((p) => (p === 'sync' ? 'none' : 'sync'))}
-                  className={
-                    'px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 cursor-pointer ' +
-                    (topPanel === 'sync'
-                      ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
-                      : darkMode
-                      ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
-                      : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
-                  }
-                >
-                  ☁️ {deviceType === 'mobile' ? 'גיבוי' : 'סנכרון וגיבוי'}
                 </button>
               </>
             )}
@@ -1288,39 +1327,6 @@ export default function Home() {
             darkMode={darkMode}
           />
         )}
-
-        {!cookingMode && topPanel === 'sync' && (
-          <div
-            dir="rtl"
-            className={
-              'fixed inset-0 z-50 w-screen h-screen overflow-y-auto p-4 sm:p-6 md:p-8 transition-colors ' +
-              (darkMode ? 'bg-slate-950 text-slate-100' : 'bg-[#F7F4EF] text-stone-900')
-            }
-          >
-            <div className="w-full min-h-full flex flex-col gap-4">
-              <div
-                className={
-                  'flex flex-wrap items-center justify-between gap-3 px-5 py-4 rounded-2xl border shadow-sm ' +
-                  cardClass
-                }
-              >
-                <div className="flex items-center gap-3">
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white flex items-center justify-center text-2xl shadow-md shrink-0">
-                    🔄
-                  </span>
-                  <div>
-                    <h2 className={'text-lg sm:text-2xl font-black ' + labelTitleClass}>
-                      סנכרון וגיבוי בין מכשירים
-                    </h2>
-                    <p className={'text-xs sm:text-sm ' + mutedTextClass}>
-                      ניהול מלא של גיבויים, ייצוא וייבוא נתונים וסנכרון בין כל המכשירים שלך
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setTopPanel('none')}
                   className={
                     'px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold border transition-all cursor-pointer ' +
                     (darkMode
@@ -1388,7 +1394,7 @@ export default function Home() {
 
         {/* כרטיסיית ייבוא וחילוץ חכם */}
         {!cookingMode && (
-          <section className={'p-3.5 sm:p-4 rounded-2xl border space-y-3 ' + cardClass}>
+          <section ref={extractorSectionRef} className="scroll-mt-4 " + {'p-3.5 sm:p-4 rounded-2xl border space-y-3 ' + cardClass}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span className={'text-xs font-black tracking-wide ' + (darkMode ? 'text-orange-400' : 'text-orange-700')}>
@@ -1454,10 +1460,7 @@ export default function Home() {
             {activeExtractor === 'url' && (
               <div className="space-y-2 pt-1">
                 <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="url"
-                    dir="ltr"
-                    value={recipeUrl}
+                  <input ref={urlInputRef} type="url" dir="ltr" value={recipeUrl}
                     onChange={(e) => setRecipeUrl(e.target.value)}
                     placeholder="https://www.10dakot.co.il/recipe/..."
                     className={'flex-1 px-3.5 py-2 rounded-xl border text-xs ' + inputClass}
@@ -1844,14 +1847,14 @@ export default function Home() {
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
-                      onClick={() => toggleExtractor('url')}
+                      onClick={() => openSmartExtractor('url', true)}
                       className="px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white text-xs font-extrabold shadow-sm transition-all cursor-pointer"
                     >
                       🔗 ייבא מקישור
                     </button>
                     <button
                       type="button"
-                      onClick={() => toggleExtractor('image')}
+                      onClick={() => openSmartExtractor('image', true)}
                       className={
                         'px-4 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ' +
                         (darkMode
@@ -1863,7 +1866,15 @@ export default function Home() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setTopPanel('vault')}
+                      onClick={() => {
+                        if (cookingMode) setCookingMode(false);
+                        setTopPanel('vault');
+                        setTimeout(() => {
+                          if (typeof window !== 'undefined') {
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }
+                        }, 80);
+                      }}
                       className={
                         'px-4 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ' +
                         (darkMode
