@@ -1848,10 +1848,11 @@ export default function Home() {
                   </div>
 
                   {unifiedRecipeText.trim().length > 0 && (
-                    <button
+                    <>
+<button
                       type="button"
-                      onClick={() => handleExtractFromFreeText(unifiedRecipeText, 'ארגון AI')}
-                      disabled={isStructuringText}
+                      onClick={handleOrganizeWithAi}
+                      disabled={isOrganizingAi}
                       className={
                         'px-3 py-1.5 rounded-xl border text-[11px] font-extrabold transition-colors disabled:opacity-50 cursor-pointer ' +
                         (darkMode
@@ -1859,8 +1860,23 @@ export default function Home() {
                           : 'bg-orange-100 hover:bg-orange-200 text-orange-800 border-orange-300')
                       }
                     >
-                      {isStructuringText ? 'מארגן...' : '✨ סדר עם AI'}
+                      {(isStructuringText || isOrganizingAi) ? '⏳ מסדר עם AI...' : '✨ סדר עם AI'}
                     </button>
+                  {aiOrganizeFeedback && (
+                    <span
+                      className={
+                        'text-[11px] font-bold ' +
+                        (aiOrganizeFeedback.type === 'error'
+                          ? 'text-red-500'
+                          : darkMode
+                          ? 'text-emerald-400'
+                          : 'text-emerald-700')
+                      }
+                    >
+                      {aiOrganizeFeedback.message}
+                    </span>
+                  )}
+</>
                   )}
                 </div>
 
@@ -1886,45 +1902,6 @@ export default function Home() {
                     placeholder="התחל לכתוב או להדביק כאן את המתכון שלך...&#10;&#10;המערכת תפריד אוטומטית מצרכים, כלים נדרשים, הכנות מראש, שלבי הכנה והערות."
                     className={'w-full p-3.5 rounded-xl border text-xs sm:text-sm leading-relaxed ' + inputClass}
                   />
-
-              {/* כפתור ידני לסידור המתכון בעזרת AI */}
-              {unifiedRecipeText.trim().length > 10 && (
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={handleOrganizeWithAi}
-                    disabled={isOrganizingAi}
-                    className={
-                      'inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold border transition-all shadow-xs cursor-pointer disabled:opacity-60 ' +
-                      (darkMode
-                        ? 'bg-gradient-to-l from-violet-900/70 to-indigo-900/70 border-violet-500/50 text-violet-100 hover:from-violet-800/80 hover:to-indigo-800/80'
-                        : 'bg-gradient-to-l from-violet-50 to-indigo-50 border-violet-300 text-violet-900 hover:from-violet-100 hover:to-indigo-100')
-                    }
-                  >
-                    <span>{isOrganizingAi ? '⏳' : '✨'}</span>
-                    <span>
-                      {isOrganizingAi
-                        ? 'מסדר ומארגן את המתכון עם AI...'
-                        : 'המתכון לא מסודר טוב? סדר עם AI'}
-                    </span>
-                  </button>
-
-                  {aiOrganizeFeedback && (
-                    <span
-                      className={
-                        'text-xs font-bold ' +
-                        (aiOrganizeFeedback.type === 'error'
-                          ? 'text-red-500'
-                          : darkMode
-                          ? 'text-emerald-400'
-                          : 'text-emerald-700')
-                      }
-                    >
-                      {aiOrganizeFeedback.message}
-                    </span>
-                  )}
-                </div>
-              )}
                 </div>
               </div>
 
