@@ -41,7 +41,7 @@ export async function POST(request: Request) {
     }
 
     const geminiUrl =
-      '[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=)' +
+      '[https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=](https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=)' +
       encodeURIComponent(apiKey);
 
     const response = await fetch(geminiUrl, {
