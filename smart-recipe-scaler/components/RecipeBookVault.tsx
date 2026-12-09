@@ -25,6 +25,7 @@ interface RecipeBookVaultProps {
   onDeleteRecipe: (id: string) => void;
   onUpdateRecipeCategory: (id: string, category: string, subCategory: string) => void;
   measureSystem: MeasureSystem;
+  onReplaceAllRecipes?: (nextRecipes: SavedRecipeItem[]) => void;
   darkMode: boolean;
 }
 
@@ -36,6 +37,7 @@ export default function RecipeBookVault({
   onToggleFavorite,
   onDeleteRecipe,
   onUpdateRecipeCategory,
+  onReplaceAllRecipes,
   measureSystem,
   darkMode,
 }: RecipeBookVaultProps) {
@@ -60,6 +62,114 @@ export default function RecipeBookVault({
   const [bookOpen, setBookOpen] = useState<boolean>(false);
   const [bookTitle, setBookTitle] = useState<string>('ספר המתכונים המשפחתי שלי');
   const [copiedBook, setCopiedBook] = useState<boolean>(false);
+
+  // מצב פעולות מרובות (Bulk Actions), חלון אישור והודעת שחזור (Undo)
+  const [bulkConfirmAction, setBulkConfirmAction] = useState<'delete' | 'favorite' | null>(null);
+  const [bulkToast, setBulkToast] = useState<{
+    message: string;
+    type: 'info' | 'delete' | 'favorite';
+    canUndo?: boolean;
+  } | null>(null);
+  const [lastDeletedBackup, setLastDeletedBackup] = useState<{
+    recipes: SavedRecipeItem[];
+    selectedMap: Record<string, boolean>;
+  } | null>(null);
+  const bulkToastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showBulkToast = (
+    message: string,
+    type: 'info' | 'delete' | 'favorite',
+    canUndo = false,
+    durationMs = 4500
+  ) => {
+    setBulkToast({ message, type, canUndo });
+    if (bulkToastTimerRef.current) {
+      clearTimeout(bulkToastTimerRef.current);
+    }
+    bulkToastTimerRef.current = setTimeout(() => {
+      setBulkToast(null);
+    }, durationMs);
+  };
+
+  const selectedCount = useMemo(
+    () => savedRecipes.filter((r) => !!selectedIds[r.id]).length,
+    [savedRecipes, selectedIds]
+  );
+
+  const allSelected = savedRecipes.length > 0 && selectedCount === savedRecipes.length;
+
+  const handleToggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedIds({});
+      return;
+    }
+    const nextMap: Record<string, boolean> = {};
+    for (const rec of savedRecipes) {
+      nextMap[rec.id] = true;
+    }
+    setSelectedIds(nextMap);
+  };
+
+  const handleConfirmBulkAction = () => {
+    const action = bulkConfirmAction;
+    setBulkConfirmAction(null);
+    if (!action) return;
+
+    if (action === 'favorite') {
+      const nextRecipes = savedRecipes.map((rec) =>
+        selectedIds[rec.id] ? { ...rec, favorite: true } : rec
+      );
+      if (onReplaceAllRecipes) {
+        onReplaceAllRecipes(nextRecipes);
+      } else {
+        for (const rec of nextRecipes) {
+          if (selectedIds[rec.id]) onUpdateRecipe(rec);
+        }
+      }
+      showBulkToast(
+        'כל ' + selectedCount + ' המתכונים המסומנים סומנו בכוכב ⭐',
+        'favorite',
+        false,
+        4500
+      );
+      return;
+    }
+
+    if (action === 'delete') {
+      const snapshotRecipes = [...savedRecipes];
+      const snapshotSelected: Record<string, boolean> = { ...selectedIds };
+      setLastDeletedBackup({
+        recipes: snapshotRecipes,
+        selectedMap: snapshotSelected,
+      });
+
+      const remaining = savedRecipes.filter((rec) => !selectedIds[rec.id]);
+      if (onReplaceAllRecipes) {
+        onReplaceAllRecipes(remaining);
+      } else {
+        for (const rec of savedRecipes) {
+          if (selectedIds[rec.id]) onDeleteRecipe(rec.id);
+        }
+      }
+      setSelectedIds({});
+      showBulkToast('כל המסומנים נמחקו -- ', 'delete', true, 10000);
+    }
+  };
+
+  const handleCancelBulkAction = () => {
+    setBulkConfirmAction(null);
+    showBulkToast('ביטלת את האפשרות', 'info', false, 3500);
+  };
+
+  const handleUndoBulkDelete = () => {
+    if (!lastDeletedBackup) return;
+    if (onReplaceAllRecipes) {
+      onReplaceAllRecipes(lastDeletedBackup.recipes);
+    }
+    setSelectedIds(lastDeletedBackup.selectedMap);
+    setLastDeletedBackup(null);
+    showBulkToast('המחיקה בוטלה — כל המתכונים הוחזרו ועדיין מסומנים ✅', 'info', false, 4500);
+  };
 
   const generatedDateLabel = useMemo(() => {
     return new Date().toLocaleDateString('he-IL', {
@@ -344,6 +454,182 @@ export default function RecipeBookVault({
             </button>
           </div>
         </div>
+
+        {savedRecipes.length > 0 && (
+          <div
+            dir="rtl"
+            className={
+              'p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ' +
+              (darkMode
+                ? 'bg-slate-800/70 border-slate-700'
+                : 'bg-amber-50/60 border-amber-200/80')
+            }
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleSelectAll}
+                className={
+                  'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ' +
+                  (allSelected
+                    ? 'bg-amber-500 border-amber-500 text-stone-950'
+                    : darkMode
+                    ? 'bg-slate-900 border-slate-600 text-slate-200 hover:bg-slate-700'
+                    : 'bg-white border-stone-300 text-stone-800 hover:bg-stone-100')
+                }
+              >
+                {allSelected ? '☑ בטל בחירת הכל' : '☐ בחר הכל'}
+              </button>
+
+              <button
+                type="button"
+                disabled={selectedCount === 0}
+                onClick={() => setBulkConfirmAction('favorite')}
+                className={
+                  'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ' +
+                  (darkMode
+                    ? 'bg-amber-950/70 border-amber-600/60 text-amber-300 hover:bg-amber-900/70'
+                    : 'bg-amber-100/90 border-amber-300 text-amber-950 hover:bg-amber-200/80')
+                }
+              >
+                ⭐ כל מסומן להפוך לכוכב
+              </button>
+
+              <button
+                type="button"
+                disabled={selectedCount === 0}
+                onClick={() => setBulkConfirmAction('delete')}
+                className={
+                  'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ' +
+                  (darkMode
+                    ? 'bg-red-950/70 border-red-700/70 text-red-300 hover:bg-red-900/70'
+                    : 'bg-red-50 border-red-300 text-red-800 hover:bg-red-100')
+                }
+              >
+                🗑️ מחק את כל המסומנים
+              </button>
+            </div>
+
+            <span className={mutedClass + ' text-xs font-semibold'}>
+              מסומנים: {selectedCount} מתוך {savedRecipes.length}
+            </span>
+          </div>
+        )}
+
+        {/* חלון אישור: האם אתה בטוח? */}
+        {bulkConfirmAction && (
+          <div
+            dir="rtl"
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              className={
+                'w-full max-w-md p-6 rounded-2xl border shadow-2xl space-y-4 ' +
+                (darkMode
+                  ? 'bg-slate-900 border-slate-700 text-slate-100'
+                  : 'bg-white border-stone-200 text-stone-900')
+              }
+            >
+              <h3 className="text-lg font-black">האם אתה בטוח?</h3>
+              <p className={mutedClass + ' text-sm'}>
+                {bulkConfirmAction === 'delete'
+                  ? 'פעולה זו תמחק ' + selectedCount + ' מתכונים מסומנים מספר המתכונים.'
+                  : 'פעולה זו תהפוך את כל ' + selectedCount + ' המתכונים המסומנים למועדפים (כוכב ⭐).'}
+              </p>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={handleCancelBulkAction}
+                  className={
+                    'px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer ' +
+                    (darkMode
+                      ? 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
+                      : 'bg-stone-100 border-stone-300 text-stone-800 hover:bg-stone-200')
+                  }
+                >
+                  לא
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmBulkAction}
+                  className={
+                    'px-4 py-2 rounded-xl text-xs font-extrabold text-white cursor-pointer ' +
+                    (bulkConfirmAction === 'delete'
+                      ? 'bg-red-600 hover:bg-red-500'
+                      : 'bg-amber-500 hover:bg-amber-400 text-stone-950')
+                  }
+                >
+                  כן
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* הודעה קופצת לפעולות מרובות + כפתור לביטול לחץ כאן */}
+        {bulkToast && (
+          <div
+            dir="rtl"
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-xl px-4 py-3.5 rounded-2xl shadow-2xl border flex items-center justify-between gap-3"
+            style={{
+              backgroundColor:
+                bulkToast.type === 'delete'
+                  ? darkMode
+                    ? '#7f1d1d'
+                    : '#fef2f2'
+                  : bulkToast.type === 'favorite'
+                  ? darkMode
+                    ? '#78350f'
+                    : '#fffbeb'
+                  : darkMode
+                  ? '#1e293b'
+                  : '#f8fafc',
+              borderColor:
+                bulkToast.type === 'delete'
+                  ? '#f87171'
+                  : bulkToast.type === 'favorite'
+                  ? '#f59e0b'
+                  : '#94a3b8',
+              color:
+                bulkToast.type === 'delete'
+                  ? darkMode
+                    ? '#fef2f2'
+                    : '#991b1b'
+                  : bulkToast.type === 'favorite'
+                  ? darkMode
+                    ? '#fef3c7'
+                    : '#92400e'
+                  : darkMode
+                  ? '#f1f5f9'
+                  : '#1e293b',
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-extrabold">
+              <span>{bulkToast.message}</span>
+              {bulkToast.canUndo && (
+                <button
+                  type="button"
+                  onClick={handleUndoBulkDelete}
+                  className="px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-black shadow-xs cursor-pointer transition"
+                >
+                  לביטול לחץ כאן
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setBulkToast(null)}
+              aria-label="סגור הודעה"
+              className="text-xs font-black opacity-70 hover:opacity-100 px-1.5 py-0.5 rounded-lg cursor-pointer shrink-0"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {savedRecipes.length === 0 ? (
           <div className={mutedClass + ' text-sm py-8 text-center border border-dashed rounded-xl'}>

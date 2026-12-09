@@ -1460,6 +1460,10 @@ export default function Home() {
               setSavedRecipes(next);
               persistSavedRecipes(next);
             }}
+            onReplaceAllRecipes={(nextList) => {
+              setSavedRecipes(nextList);
+              persistSavedRecipes(nextList);
+            }}
             onLoadRecipeToScaler={handleLoadRecipeFromVault}
             onToggleFavorite={(id) => {
               const next = savedRecipes.map((r) => (r.id === id ? { ...r, favorite: !r.favorite } : r));
