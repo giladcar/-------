@@ -171,6 +171,149 @@ export default function RecipeBookVault({
     showBulkToast('המחיקה בוטלה — כל המתכונים הוחזרו ועדיין מסומנים ✅', 'info', false, 4500);
   };
 
+  // מצב העברה מרובה לקטגוריה ותת-קטגוריה (Bulk Move)
+  const [isBulkMoveOpen, setIsBulkMoveOpen] = useState<boolean>(false);
+  const [moveTargetCategory, setMoveTargetCategory] = useState<string>('קינוחים');
+  const [moveCustomCategory, setMoveCustomCategory] = useState<string>('');
+  const [moveTargetSubCategory, setMoveTargetSubCategory] = useState<string>('עוגות');
+  const [moveCustomSubCategory, setMoveCustomSubCategory] = useState<string>('');
+
+  const moveSubCategoriesList = useMemo(() => {
+    const activeCat = moveCustomCategory.trim() || moveTargetCategory;
+    const base = DEFAULT_CATEGORIES[activeCat] || ['כללי'];
+    const set = new Set<string>(base);
+    savedRecipes.forEach((r) => {
+      if (r.category === activeCat && r.subCategory) {
+        set.add(r.subCategory);
+      }
+    });
+    return Array.from(set);
+  }, [moveTargetCategory, moveCustomCategory, savedRecipes]);
+
+  const openBulkMoveModal = () => {
+    const defaultCat = availableCategories[0] || 'כללי';
+    const defaultSub = (DEFAULT_CATEGORIES[defaultCat] && DEFAULT_CATEGORIES[defaultCat][0]) || 'כללי';
+    setMoveTargetCategory(defaultCat);
+    setMoveCustomCategory('');
+    setMoveTargetSubCategory(defaultSub);
+    setMoveCustomSubCategory('');
+    setIsBulkMoveOpen(true);
+  };
+
+  const handleConfirmBulkMove = (e: React.FormEvent) => {
+    e.preventDefault();
+    const finalCat = (moveCustomCategory.trim() || moveTargetCategory || 'כללי').trim();
+    const finalSubCat = (moveCustomSubCategory.trim() || moveTargetSubCategory || 'כללי').trim();
+
+    const nextRecipes = savedRecipes.map((rec) =>
+      selectedIds[rec.id]
+        ? { ...rec, category: finalCat, subCategory: finalSubCat }
+        : rec
+    );
+
+    if (onReplaceAllRecipes) {
+      onReplaceAllRecipes(nextRecipes);
+    } else {
+      for (const rec of savedRecipes) {
+        if (selectedIds[rec.id]) {
+          onUpdateRecipeCategory(rec.id, finalCat, finalSubCat);
+        }
+      }
+    }
+
+    setIsBulkMoveOpen(false);
+    showBulkToast(
+      'כל ' +
+        selectedCount +
+        ' המתכונים המסומנים הועברו לקטגוריה (' +
+        finalCat +
+        ' - ' +
+        finalSubCat +
+        ') 📁',
+      'info',
+      false,
+      4500
+    );
+  };
+
+  // הגדרות קטגוריית "מסומנים בכוכב" (ניתן להדלקה/כיבוי + שליטה לכל כוכב בנפרד)
+  const [showStarredCategory, setShowStarredCategory] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const saved = window.localStorage.getItem('vault_show_starred_cat');
+    return saved === null ? true : saved === 'true';
+  });
+
+  const [keepStarredInRegularDefault, setKeepStarredInRegularDefault] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const saved = window.localStorage.getItem('vault_keep_starred_regular');
+    return saved === null ? true : saved === 'true';
+  });
+
+  const [perStarKeepInRegular, setPerStarKeepInRegular] = useState<Record<string, boolean>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem('vault_per_star_keep_regular');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const toggleShowStarredCategory = () => {
+    setShowStarredCategory((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('vault_show_starred_cat', String(next));
+      }
+      return next;
+    });
+  };
+
+  const toggleKeepStarredInRegularDefault = () => {
+    setKeepStarredInRegularDefault((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('vault_keep_starred_regular', String(next));
+        window.localStorage.removeItem('vault_per_star_keep_regular');
+      }
+      setPerStarKeepInRegular({});
+      return next;
+    });
+  };
+
+  const isRecipeShownInRegular = (rec: SavedRecipeItem): boolean => {
+    if (!rec.favorite) return true;
+    if (!showStarredCategory) return true;
+    if (Object.prototype.hasOwnProperty.call(perStarKeepInRegular, rec.id)) {
+      return Boolean(perStarKeepInRegular[rec.id]);
+    }
+    return keepStarredInRegularDefault;
+  };
+
+  const togglePerRecipeInRegular = (recipeId: string) => {
+    setPerStarKeepInRegular((prev) => {
+      const currentVal = Object.prototype.hasOwnProperty.call(prev, recipeId)
+        ? Boolean(prev[recipeId])
+        : keepStarredInRegularDefault;
+      const nextMap = { ...prev, [recipeId]: !currentVal };
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('vault_per_star_keep_regular', JSON.stringify(nextMap));
+      }
+      return nextMap;
+    });
+  };
+
+  const starredRecipes = useMemo(
+    () => savedRecipes.filter((r) => r.favorite),
+    [savedRecipes]
+  );
+
+  const regularVisibleRecipes = useMemo(
+    () => savedRecipes.filter((rec) => isRecipeShownInRegular(rec)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [savedRecipes, showStarredCategory, keepStarredInRegularDefault, perStarKeepInRegular]
+  );
+
   const generatedDateLabel = useMemo(() => {
     return new Date().toLocaleDateString('he-IL', {
       year: 'numeric',
@@ -508,6 +651,20 @@ export default function RecipeBookVault({
               >
                 🗑️ מחק את כל המסומנים
               </button>
+
+              <button
+                type="button"
+                disabled={selectedCount === 0}
+                onClick={openBulkMoveModal}
+                className={
+                  'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ' +
+                  (darkMode
+                    ? 'bg-indigo-950/70 border-indigo-600/70 text-indigo-300 hover:bg-indigo-900/70'
+                    : 'bg-indigo-50 border-indigo-300 text-indigo-900 hover:bg-indigo-100')
+                }
+              >
+                📁 העבר מסומנים לקטגוריה
+              </button>
             </div>
 
             <span className={mutedClass + ' text-xs font-semibold'}>
@@ -631,13 +788,194 @@ export default function RecipeBookVault({
           </div>
         )}
 
+        {savedRecipes.length > 0 && (
+          <div
+            dir="rtl"
+            className={
+              'p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ' +
+              (darkMode
+                ? 'bg-slate-900/80 border-slate-700'
+                : 'bg-stone-50 border-stone-200')
+            }
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleShowStarredCategory}
+                className={
+                  'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ' +
+                  (showStarredCategory
+                    ? darkMode
+                      ? 'bg-amber-950/80 border-amber-500/70 text-amber-300'
+                      : 'bg-amber-100 border-amber-400 text-amber-950'
+                    : darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-400'
+                    : 'bg-white border-stone-300 text-stone-500')
+                }
+              >
+                ⭐ קטגוריית &quot;מסומנים בכוכב&quot;: {showStarredCategory ? 'דלוק' : 'כבוי'}
+              </button>
+
+              {showStarredCategory && (
+                <button
+                  type="button"
+                  onClick={toggleKeepStarredInRegularDefault}
+                  className={
+                    'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ' +
+                    (keepStarredInRegularDefault
+                      ? darkMode
+                        ? 'bg-sky-950/70 border-sky-600/60 text-sky-300'
+                        : 'bg-sky-50 border-sky-300 text-sky-900'
+                      : darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-400'
+                      : 'bg-white border-stone-300 text-stone-600')
+                  }
+                >
+                  📌 הצג מסומנים בכוכב גם בקטגוריה רגילה:{' '}
+                  {keepStarredInRegularDefault ? 'דלוק' : 'כבוי'}
+                </button>
+              )}
+            </div>
+
+            {showStarredCategory && starredRecipes.length > 0 && (
+              <span className={mutedClass + ' text-[11px]'}>
+                ניתן לשנות גם לכל כוכב בנפרד בכרטיס המתכון
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* חלון העברת כל המסומנים לקטגוריה ותת-קטגוריה */}
+        {isBulkMoveOpen && (
+          <div
+            dir="rtl"
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <form
+              onSubmit={handleConfirmBulkMove}
+              className={
+                'w-full max-w-md p-6 rounded-2xl border shadow-2xl space-y-4 ' +
+                (darkMode
+                  ? 'bg-slate-900 border-slate-700 text-slate-100'
+                  : 'bg-white border-stone-200 text-stone-900')
+              }
+            >
+              <div>
+                <h3 className="text-lg font-black">
+                  📁 העברת {selectedCount} מתכונים מסומנים לקטגוריה
+                </h3>
+                <p className={mutedClass + ' text-xs mt-1'}>
+                  בחר קטגוריה ותת-קטגוריה קיימות או הקלד שמות חדשים
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold mb-1">קטגוריה ראשית</label>
+                  <select
+                    value={moveTargetCategory}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      setMoveTargetCategory(nextCat);
+                      const firstSub =
+                        (DEFAULT_CATEGORIES[nextCat] && DEFAULT_CATEGORIES[nextCat][0]) || 'כללי';
+                      setMoveTargetSubCategory(firstSub);
+                    }}
+                    className={'w-full px-3 py-2 rounded-xl border text-xs font-semibold ' + inputClass}
+                  >
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={moveCustomCategory}
+                    onChange={(e) => setMoveCustomCategory(e.target.value)}
+                    placeholder="או הקלד קטגוריה חדשה..."
+                    className={'w-full mt-1.5 px-3 py-1.5 rounded-xl border text-xs ' + inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">תת-קטגוריה</label>
+                  <select
+                    value={moveTargetSubCategory}
+                    onChange={(e) => setMoveTargetSubCategory(e.target.value)}
+                    className={'w-full px-3 py-2 rounded-xl border text-xs font-semibold ' + inputClass}
+                  >
+                    {moveSubCategoriesList.map((sub) => (
+                      <option key={sub} value={sub}>
+                        {sub}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={moveCustomSubCategory}
+                    onChange={(e) => setMoveCustomSubCategory(e.target.value)}
+                    placeholder="או הקלד תת-קטגוריה חדשה..."
+                    className={'w-full mt-1.5 px-3 py-1.5 rounded-xl border text-xs ' + inputClass}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsBulkMoveOpen(false);
+                    showBulkToast('ביטלת את האפשרות', 'info', false, 3500);
+                  }}
+                  className={
+                    'px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer ' +
+                    (darkMode
+                      ? 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
+                      : 'bg-stone-100 border-stone-300 text-stone-800 hover:bg-stone-200')
+                  }
+                >
+                  ביטול
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+                >
+                  העבר עכשיו
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {savedRecipes.length === 0 ? (
           <div className={mutedClass + ' text-sm py-8 text-center border border-dashed rounded-xl'}>
             עדיין לא נשמרו מתכונים. שמור את המתכון הנוכחי בטופס למעלה כדי להתחיל.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {savedRecipes.map((rec) => {
+          <div className="space-y-6">
+            {/* קטגוריית מסומנים בכוכב (כאשר דלוקה ויש מתכוני כוכב) */}
+            {showStarredCategory && starredRecipes.length > 0 && (
+              <div
+                dir="rtl"
+                className={
+                  'p-4 rounded-2xl border space-y-3 ' +
+                  (darkMode
+                    ? 'bg-amber-950/20 border-amber-500/40'
+                    : 'bg-amber-50/70 border-amber-300/80')
+                }
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-black text-sm sm:text-base flex items-center gap-1.5 text-amber-500">
+                    <span>⭐ מסומנים בכוכב ({starredRecipes.length})</span>
+                  </h3>
+                  <span className={mutedClass + ' text-[11px]'}>
+                    לכל כוכב בנפרד ניתן לבחור אם להציג אותו גם בקטגוריה הרגילה למטה
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {starredRecipes.map((rec) => {
               const isSelected = !!selectedIds[rec.id];
               const isEditing = editingId === rec.id;
 
@@ -766,6 +1104,27 @@ export default function RecipeBookVault({
                               >
                                 {rec.subCategory}
                               </span>
+                              {rec.favorite && showStarredCategory && (
+                                <button
+                                  type="button"
+                                  onClick={() => togglePerRecipeInRegular(rec.id)}
+                                  title="הגדרה פרטנית לכוכב זה: לחץ כדי לבחור אם יופיע גם בקטגוריה הרגילה או רק בקטגוריית הכוכבים"
+                                  className={
+                                    'text-[11px] px-2 py-0.5 rounded-full font-bold border transition cursor-pointer ' +
+                                    (isRecipeShownInRegular(rec)
+                                      ? darkMode
+                                        ? 'bg-sky-950/80 border-sky-700/70 text-sky-300 hover:bg-sky-900'
+                                        : 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
+                                      : darkMode
+                                      ? 'bg-amber-950/80 border-amber-600/70 text-amber-300 hover:bg-amber-900'
+                                      : 'bg-amber-100 border-amber-400 text-amber-900 hover:bg-amber-200')
+                                  }
+                                >
+                                  {isRecipeShownInRegular(rec)
+                                    ? '📌 גם בקטגוריה רגילה'
+                                    : '⭐ רק בכוכבים'}
+                                </button>
+                              )}
                               <span className={mutedClass + ' text-[11px] py-0.5'}>
                                 {rec.targetServings} מנות
                               </span>
@@ -857,6 +1216,260 @@ export default function RecipeBookVault({
                 </div>
               );
             })}
+                </div>
+              </div>
+            )}
+
+            {/* רשימת המתכונים בקטגוריות הרגילות */}
+            {regularVisibleRecipes.length === 0 ? (
+              <div className={mutedClass + ' text-xs py-6 text-center border border-dashed rounded-xl'}>
+                כל המתכונים שלך מסומנים בכוכב ומוצגים למעלה בקטגוריית &quot;מסומנים בכוכב&quot; ⭐
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {regularVisibleRecipes.map((rec) => {
+              const isSelected = !!selectedIds[rec.id];
+              const isEditing = editingId === rec.id;
+
+              return (
+                <div
+                  key={rec.id}
+                  className={
+                    'p-4 rounded-xl border flex flex-col justify-between gap-3 ' +
+                    (darkMode
+                      ? 'bg-slate-800/60 border-slate-700'
+                      : 'bg-stone-50/70 border-stone-200')
+                  }
+                >
+                  {isEditing ? (
+                    <div className="space-y-2.5">
+                      <input
+                        type="text"
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                        placeholder="שם המתכון"
+                        className={'w-full px-3 py-1.5 border rounded-lg text-sm font-bold ' + inputClass}
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={editCategory}
+                          onChange={(e) => setEditCategory(e.target.value)}
+                          placeholder="קטגוריה"
+                          className={'w-full px-2.5 py-1.5 border rounded-lg text-xs ' + inputClass}
+                        />
+                        <input
+                          type="text"
+                          value={editSubCategory}
+                          onChange={(e) => setEditSubCategory(e.target.value)}
+                          placeholder="תת-קטגוריה"
+                          className={'w-full px-2.5 py-1.5 border rounded-lg text-xs ' + inputClass}
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className={mutedClass + ' text-[11px]'}>מנות במקור:</label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={editOriginalServings}
+                            onChange={(e) => setEditOriginalServings(Number(e.target.value))}
+                            className={'w-full px-2 py-1 border rounded-lg text-xs text-center ' + inputClass}
+                          />
+                        </div>
+                        <div>
+                          <label className={mutedClass + ' text-[11px]'}>מנות רצוי:</label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={editTargetServings}
+                            onChange={(e) => setEditTargetServings(Number(e.target.value))}
+                            className={'w-full px-2 py-1 border rounded-lg text-xs text-center ' + inputClass}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className={mutedClass + ' text-[11px]'}>מצרכים:</label>
+                        <textarea
+                          rows={4}
+                          value={editIngredients}
+                          onChange={(e) => setEditIngredients(e.target.value)}
+                          className={'w-full p-2 border rounded-lg text-xs ' + inputClass}
+                        />
+                      </div>
+                      <div>
+                        <label className={mutedClass + ' text-[11px]'}>שלבי הכנה:</label>
+                        <textarea
+                          rows={3}
+                          value={editSteps}
+                          onChange={(e) => setEditSteps(e.target.value)}
+                          className={'w-full p-2 border rounded-lg text-xs ' + inputClass}
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className={
+                            'px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ' +
+                            (darkMode ? 'bg-slate-700 text-slate-200' : 'bg-stone-200 text-stone-700')
+                          }
+                        >
+                          ביטול
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => saveEditedRecipe(rec)}
+                          className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer"
+                        >
+                          שמור שינויים
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectId(rec.id)}
+                            className="mt-1 rounded accent-amber-500 cursor-pointer"
+                            title="בחר לספר המתכונים"
+                          />
+                          <div>
+                            <div className="font-bold text-base flex items-center gap-1.5">
+                              <span>{rec.title}</span>
+                              {rec.favorite && <span className="text-amber-400">⭐</span>}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 mt-1">
+                              <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-500 font-semibold">
+                                {rec.category}
+                              </span>
+                              <span
+                                className={
+                                  'text-[11px] px-2 py-0.5 rounded-full font-medium ' +
+                                  (darkMode
+                                    ? 'bg-slate-700 text-slate-300'
+                                    : 'bg-stone-200/80 text-stone-700')
+                                }
+                              >
+                                {rec.subCategory}
+                              </span>
+                              {rec.favorite && showStarredCategory && (
+                                <button
+                                  type="button"
+                                  onClick={() => togglePerRecipeInRegular(rec.id)}
+                                  title="הגדרה פרטנית לכוכב זה: לחץ כדי לבחור אם יופיע גם בקטגוריה הרגילה או רק בקטגוריית הכוכבים"
+                                  className={
+                                    'text-[11px] px-2 py-0.5 rounded-full font-bold border transition cursor-pointer ' +
+                                    (isRecipeShownInRegular(rec)
+                                      ? darkMode
+                                        ? 'bg-sky-950/80 border-sky-700/70 text-sky-300 hover:bg-sky-900'
+                                        : 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
+                                      : darkMode
+                                      ? 'bg-amber-950/80 border-amber-600/70 text-amber-300 hover:bg-amber-900'
+                                      : 'bg-amber-100 border-amber-400 text-amber-900 hover:bg-amber-200')
+                                  }
+                                >
+                                  {isRecipeShownInRegular(rec)
+                                    ? '📌 גם בקטגוריה רגילה'
+                                    : '⭐ רק בכוכבים'}
+                                </button>
+                              )}
+                              <span className={mutedClass + ' text-[11px] py-0.5'}>
+                                {rec.targetServings} מנות
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => onToggleFavorite(rec.id)}
+                          className="text-lg leading-none cursor-pointer px-1"
+                          title={rec.favorite ? 'הסר ממועדפים' : 'הוסף למועדפים'}
+                        >
+                          {rec.favorite ? '⭐' : '☆'}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-500/15">
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <input
+                            type="text"
+                            defaultValue={rec.category}
+                            onBlur={(e) =>
+                              onUpdateRecipeCategory(
+                                rec.id,
+                                e.target.value.trim() || rec.category,
+                                rec.subCategory
+                              )
+                            }
+                            className={'w-24 px-2 py-1 border rounded-lg text-[11px] ' + inputClass}
+                            title="שנה קטגוריה"
+                          />
+                          <span className={mutedClass}>←</span>
+                          <input
+                            type="text"
+                            defaultValue={rec.subCategory}
+                            onBlur={(e) =>
+                              onUpdateRecipeCategory(
+                                rec.id,
+                                rec.category,
+                                e.target.value.trim() || rec.subCategory
+                              )
+                            }
+                            className={'w-24 px-2 py-1 border rounded-lg text-[11px] ' + inputClass}
+                            title="שנה תת-קטגוריה"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => startEditingRecipe(rec)}
+                            className={
+                              'px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ' +
+                              (darkMode
+                                ? 'bg-slate-700 border-slate-600 text-slate-200 hover:bg-slate-600'
+                                : 'bg-white border-stone-300 text-stone-700 hover:bg-stone-100')
+                            }
+                          >
+                            עריכה
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onLoadRecipeToScaler(rec)}
+                            className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs cursor-pointer"
+                          >
+                            פתח בממיר
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (
+                                typeof window === 'undefined' ||
+                                window.confirm(
+                                  'האם אתה בטוח שאתה רוצה למחוק את "' + rec.title + '"?'
+                                )
+                              ) {
+                                onDeleteRecipe(rec.id);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-red-600/15 hover:bg-red-600 text-red-500 hover:text-white font-semibold text-xs transition-colors cursor-pointer"
+                          >
+                            מחק
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+              </div>
+            )}
           </div>
         )}
       </section>
