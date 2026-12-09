@@ -189,6 +189,23 @@ export default function Home() {
   // חלון אישור מרכזי לפעולות חשובות
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
+  // הודעה קופצת (Toast Notification) בעת שמירה או מחיקה מספר המתכונים
+  const [vaultToast, setVaultToast] = useState<{
+    message: string;
+    type: 'save' | 'delete';
+  } | null>(null);
+  const vaultToastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const triggerVaultToast = (message: string, type: 'save' | 'delete') => {
+    setVaultToast({ message, type });
+    if (vaultToastTimerRef.current) {
+      clearTimeout(vaultToastTimerRef.current);
+    }
+    vaultToastTimerRef.current = setTimeout(() => {
+      setVaultToast(null);
+    }, 4500);
+  };
+
   // סרגל ניווט עליון: ספר מתכונים וסנכרון
   const [topPanel, setTopPanel] = useState<'none' | 'vault'>('none');
   const [isOnline, setIsOnline] = useState<boolean>(true);
@@ -1119,6 +1136,16 @@ export default function Home() {
     persistSavedRecipes(nextList);
     setLastSavedSignature(finalName + '||' + unifiedRecipeText.trim());
     setExtractFeedback({ type: 'success', message: 'המתכון "' + finalName + '" נשמר בהצלחה בספרייה!' });
+    triggerVaultToast(
+      'המתכון "' +
+        finalName +
+        '" בקטגוריה (' +
+        finalCategory +
+        ' - ' +
+        finalSubCategory +
+        ') נשמר בספר המתכונים',
+      'save'
+    );
     return true;
   };
 
@@ -1450,6 +1477,18 @@ export default function Home() {
                   const next = savedRecipes.filter((r) => r.id !== id);
                   setSavedRecipes(next);
                   persistSavedRecipes(next);
+                  if (target) {
+                    triggerVaultToast(
+                      'המתכון "' +
+                        target.title +
+                        '" בקטגוריה (' +
+                        target.category +
+                        ' - ' +
+                        target.subCategory +
+                        ') נמחק מספר המתכונים',
+                      'delete'
+                    );
+                  }
                 },
               });
             }}
@@ -2699,6 +2738,58 @@ export default function Home() {
         finishedTimers={finishedModalTimers}
         onConfirmAndCloseTimer={handleConfirmFinishedTimer}
       />
+      {/* הודעה קופצת (Toast Notification) לשמירה ומחיקה מספר המתכונים */}
+      {vaultToast && (
+        <div
+          dir="rtl"
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-xl px-4 py-3.5 rounded-2xl shadow-2xl border flex items-center justify-between gap-3 transition-all animate-bounce"
+          style={{
+            animationIterationCount: 1,
+            backgroundColor:
+              vaultToast.type === 'save'
+                ? darkMode
+                  ? '#064e3b'
+                  : '#ecfdf5'
+                : darkMode
+                ? '#7f1d1d'
+                : '#fef2f2',
+            borderColor:
+              vaultToast.type === 'save'
+                ? darkMode
+                  ? '#10b981'
+                  : '#34d399'
+                : darkMode
+                ? '#f87171'
+                : '#fca5a5',
+            color:
+              vaultToast.type === 'save'
+                ? darkMode
+                  ? '#ecfdf5'
+                  : '#065f46'
+                : darkMode
+                ? '#fef2f2'
+                : '#991b1b',
+          }}
+        >
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm font-extrabold leading-snug">
+            <span className="text-lg shrink-0">
+              {vaultToast.type === 'save' ? '✅' : '🗑️'}
+            </span>
+            <span>{vaultToast.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setVaultToast(null)}
+            aria-label="סגור הודעה"
+            className="text-xs font-black opacity-70 hover:opacity-100 px-1.5 py-0.5 rounded-lg cursor-pointer shrink-0"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
     </main>
   );
 }
