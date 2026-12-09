@@ -208,6 +208,7 @@ export default function Home() {
 
   // סרגל ניווט עליון: ספר מתכונים וסנכרון
   const [topPanel, setTopPanel] = useState<'none' | 'vault'>('none');
+  const [appScreen, setAppScreen] = useState<'home' | 'vault' | 'cook'>('home');
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const extractorSectionRef = React.useRef<HTMLElement | null>(null);
   const urlInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -1165,6 +1166,7 @@ export default function Home() {
   };
 
   const loadRecipeItemNow = (item: SavedRecipeItem) => {
+    setAppScreen('cook');
     setRecipeName(item.title);
     setMainCategory(item.category);
     setSubCategory(item.subCategory);
@@ -1335,7 +1337,7 @@ export default function Home() {
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <h1 className={'text-sm sm:text-xl font-black tracking-tight truncate ' + labelTitleClass}>
+                <h1 className={'text-base sm:text-lg font-black tracking-tight truncate ' + labelTitleClass}>
                   ממיר ומנהל מתכונים חכם
                 </h1>
                 <span
@@ -1365,18 +1367,6 @@ export default function Home() {
                   <span className={'w-1.5 h-1.5 rounded-full ' + (isOnline ? 'bg-emerald-500' : 'bg-red-500')} />
                   <span>{isOnline ? 'מסונכרן (מחובר לאינטרנט)' : 'לא מסונכרן (אין אינטרנט)'}</span>
                 </span>
-                {hasUnsavedRecipe && (
-                  <span
-                    className={
-                      'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ' +
-                      (darkMode
-                        ? 'bg-amber-950/80 text-amber-300 border-amber-700'
-                        : 'bg-amber-100 text-amber-900 border-amber-300')
-                    }
-                  >
-                    ● לא נשמר
-                  </span>
-                )}
               </div>
               <p className={'text-xs hidden md:block ' + mutedTextClass}>
                 התאמת כמויות חכמה, עקיפת חסימות קישורים, חילוץ כלים אוטומטי וספר מתכונים אישי
@@ -1387,49 +1377,47 @@ export default function Home() {
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
-              onClick={handleToggleCookingMode}
+              onClick={() => setAppScreen('home')}
               className={
-                'px-3 sm:px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer ' +
-                (cookingMode
-                  ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-orange-500/30 ring-2 ring-orange-400/40'
+                'px-3 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1.5 cursor-pointer ' +
+                (appScreen === 'home'
+                  ? 'bg-orange-500 text-white border-orange-500 shadow-sm'
                   : darkMode
-                  ? 'bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700'
-                  : 'bg-amber-100 hover:bg-amber-200/80 text-amber-900 border border-amber-300')
+                  ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
+                  : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
               }
             >
-              🔥 {cookingMode ? 'מצב בישול פעיל' : 'מצב בישול'}
+              🏠 מסך פתיחה
             </button>
-
-            {!cookingMode && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setTopPanel((p) => (p === 'vault' ? 'none' : 'vault'))}
-                  className={
-                    'px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 cursor-pointer ' +
-                    (topPanel === 'vault'
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                      : darkMode
-                      ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
-                      : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
-                  }
-                >
-                  📚 {deviceType === 'mobile' ? 'ספר' : 'ספר מתכונים'} ({savedRecipes.length})
-                </button>
-              </>
-            )}
 
             <button
               type="button"
-              onClick={() => setIsGroceryOpen(true)}
-              className={
-                'px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer ' +
-                (darkMode
-                  ? 'bg-emerald-950/80 border-emerald-700 text-emerald-300 hover:bg-emerald-900'
-                  : 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100')
+              onClick={() => setAppScreen('vault')}
+                      className={
+                'px-3 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1.5 cursor-pointer ' +
+                (appScreen === 'vault'
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                  : darkMode
+                  ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
+                  : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
               }
             >
-              🛒 קניות ({groceryRecipes.length})
+              📚 ספר מתכונים ({savedRecipes.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAppScreen('cook')}
+              className={
+                'px-3 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1.5 cursor-pointer ' +
+                (appScreen === 'cook'
+                  ? 'bg-amber-500 text-stone-950 border-amber-500 shadow-sm'
+                  : darkMode
+                  ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
+                  : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
+              }
+            >
+              🍳 בישול
             </button>
 
             <button
@@ -1449,7 +1437,64 @@ export default function Home() {
         </header>
 
         {/* פאנל ספר מתכונים או סנכרון שנפתח מתוך הסרגל העליון */}
-        {!cookingMode && topPanel === 'vault' && (
+        {/* מסך פתיחה */}
+        {appScreen === 'home' && (
+          <section
+            dir="rtl"
+            className={
+              'my-6 p-8 sm:p-12 rounded-3xl border text-center space-y-8 shadow-sm ' +
+              cardClass
+            }
+          >
+            <div className="space-y-2">
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-orange-500 to-amber-500 text-white flex items-center justify-center text-3xl shadow-md">
+                👨‍🍳
+              </div>
+              <h2 className={'text-2xl sm:text-4xl font-black tracking-tight pt-2 ' + labelTitleClass}>
+                שלום מה תרצה לבשל היום?
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl mx-auto">
+              <button
+                type="button"
+                onClick={() => setAppScreen('vault')}
+                className={
+                  'p-6 rounded-2xl border-2 transition-all flex flex-col items-center justify-center gap-3 cursor-pointer shadow-xs ' +
+                  (darkMode
+                    ? 'bg-slate-800/80 border-indigo-500/50 hover:border-indigo-400 hover:bg-slate-800 text-slate-100'
+                    : 'bg-indigo-50/70 border-indigo-200 hover:border-indigo-500 hover:bg-indigo-50 text-indigo-950')
+                }
+              >
+                <span className="text-4xl">📚</span>
+                <span className="text-lg font-black">1. לספר המתכונים</span>
+                <span className={'text-xs ' + mutedTextClass}>
+                  צפייה בכל המתכונים השמורים ({savedRecipes.length})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAppScreen('cook')}
+                className={
+                  'p-6 rounded-2xl border-2 transition-all flex flex-col items-center justify-center gap-3 cursor-pointer shadow-xs ' +
+                  (darkMode
+                    ? 'bg-slate-800/80 border-orange-500/50 hover:border-orange-400 hover:bg-slate-800 text-slate-100'
+                    : 'bg-orange-50/80 border-orange-200 hover:border-orange-500 hover:bg-orange-50 text-orange-950')
+                }
+              >
+                <span className="text-4xl">🍳</span>
+                <span className="text-lg font-black">2. לבישול</span>
+                <span className={'text-xs ' + mutedTextClass}>
+                  עורך מתכון, ייבוא מקישור או סריקת תמונה
+                </span>
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* מסך ספר המתכונים בלבד */}
+        {appScreen === 'vault' && (
           <RecipeBookVault
             savedRecipes={savedRecipes}
             onSaveCurrentRecipe={(meta) => {
@@ -1508,28 +1553,8 @@ export default function Home() {
           />
         )}
 
-        {/* מרכז טיימרים במצב בישול */}
-        {cookingMode && (
-          <ActiveTimersPanel
-            timers={activeTimers}
-            darkMode={darkMode}
-            onToggleTimer={handleToggleTimerById}
-            onResetTimer={handleResetTimerById}
-            onRemoveTimer={handleRemoveTimerById}
-            onUpdateReminder={(id, reminderMinutes) =>
-              setActiveTimers((prev) =>
-                prev.map((t) =>
-                  t.id === id ? { ...t, reminderMinutes, earlyAlertTriggered: false } : t
-                )
-              )
-            }
-            onAddCustomTimer={handleAddCustomTimer}
-          />
-        )}
-
-
         {/* כרטיסיית ייבוא וחילוץ חכם */}
-        {!cookingMode && (
+        {appScreen === 'cook' && activeExtractor !== 'none' && (
           <section ref={extractorSectionRef} className={'scroll-mt-4 p-3.5 sm:p-4 rounded-2xl border space-y-3 ' + cardClass}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -1676,154 +1701,14 @@ export default function Home() {
           </section>
         )}
 
-        {/* סרגל בקרה מותאם אוטומטית למכשיר */}
-        <section className={'grid gap-3 p-3.5 sm:p-4 rounded-2xl border min-w-0 ' + controlsGridClass + ' ' + cardClass}>
-          <div
-            className={
-              'p-3 rounded-xl border space-y-2 ' +
-              (darkMode ? 'bg-slate-800/60 border-slate-700/80' : 'bg-stone-50/90 border-stone-200')
-            }
-          >
-            <label className={'text-xs font-black flex items-center gap-2 ' + labelTitleClass}>
-              <span className="w-6 h-6 rounded-lg bg-orange-500/15 text-orange-600 flex items-center justify-center text-xs">
-                ⚖️
-              </span>
-              <span>מכפיל כמויות</span>
-            </label>
-            <div className="flex items-center gap-1">
-              {[0.5, 1, 1.5, 2, 3].map((val) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => {
-                    setScaleFactor(val);
-                    setCustomScale(String(val));
-                  }}
-                  className={
-                    'px-2 py-1.5 rounded-lg text-xs font-extrabold border transition-all cursor-pointer ' +
-                    (scaleFactor === val
-                      ? 'bg-orange-500 text-white border-orange-500 shadow-sm'
-                      : darkMode
-                      ? 'bg-slate-900 border-slate-700 hover:bg-slate-700 text-slate-200'
-                      : 'bg-white border-stone-300 hover:bg-orange-50 text-stone-800')
-                  }
-                >
-                  x{val}
-                </button>
-              ))}
-              <input
-                type="number"
-                step="0.25"
-                min="0.1"
-                value={customScale}
-                onChange={(e) => {
-                  setCustomScale(e.target.value);
-                  const n = parseFloat(e.target.value);
-                  if (!isNaN(n) && n > 0) setScaleFactor(n);
-                }}
-                className={'w-14 px-1.5 py-1.5 rounded-lg border text-xs text-center font-bold ' + inputClass}
-              />
-            </div>
-          </div>
-
-          <div
-            className={
-              'p-3 rounded-xl border space-y-2 ' +
-              (darkMode ? 'bg-slate-800/60 border-slate-700/80' : 'bg-stone-50/90 border-stone-200')
-            }
-          >
-            <label className={'text-xs font-black flex items-center gap-2 ' + labelTitleClass}>
-              <span className="w-6 h-6 rounded-lg bg-emerald-500/15 text-emerald-600 flex items-center justify-center text-xs">
-                🌱
-              </span>
-              <span>התאמה תזונתית</span>
-            </label>
-            <select
-              value={dietMode}
-              onChange={(e) => setDietMode(e.target.value as DietMode)}
-              className={'w-full px-3 py-1.5 rounded-lg border text-xs font-bold ' + inputClass}
-            >
-              <option value="none">רגיל (ללא שינוי)</option>
-              <option value="vegan">טבעוני (Vegan)</option>
-              <option value="gluten-free">ללא גלוטן (Gluten-Free)</option>
-              <option value="dairy-free">ללא חלב (Dairy-Free)</option>
-            </select>
-          </div>
-
-          <div
-            className={
-              'p-3 rounded-xl border space-y-2 ' +
-              (darkMode ? 'bg-slate-800/60 border-slate-700/80' : 'bg-stone-50/90 border-stone-200')
-            }
-          >
-            <label className={'text-xs font-black flex items-center gap-2 ' + labelTitleClass}>
-              <span className="w-6 h-6 rounded-lg bg-sky-500/15 text-sky-600 flex items-center justify-center text-xs">
-                📏
-              </span>
-              <span>מידות ומשקל</span>
-            </label>
-            <div className="flex items-center gap-1.5">
-              <select
-                value={measureSystem}
-                onChange={(e) => setMeasureSystem(e.target.value as MeasureSystem)}
-                className={'flex-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold ' + inputClass}
-              >
-                <option value="metric">מטרי (גרם/מ״ל/כוס)</option>
-                <option value="us">ארה״ב (US - oz/cups)</option>
-              </select>
-              <button
-                type="button"
-                onClick={() => setConvertToGrams((p) => !p)}
-                className={
-                  'px-2.5 py-1.5 rounded-lg border text-[11px] font-extrabold whitespace-nowrap transition-all cursor-pointer ' +
-                  (convertToGrams ? 'bg-orange-500 text-white border-orange-500 shadow-sm' : inputClass)
-                }
-              >
-                כוסות→גרם
-              </button>
-            </div>
-          </div>
-
-          <div
-            className={
-              'p-3 rounded-xl border space-y-2 ' +
-              (darkMode ? 'bg-slate-800/60 border-slate-700/80' : 'bg-stone-50/90 border-stone-200')
-            }
-          >
-            <label className={'text-xs font-black flex items-center gap-2 ' + labelTitleClass}>
-              <span className="w-6 h-6 rounded-lg bg-rose-500/15 text-rose-600 flex items-center justify-center text-xs">
-                🌡️
-              </span>
-              <span>תנור ואייר-פריי</span>
-            </label>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setTempUnit((p) => (p === 'C' ? 'F' : 'C'))}
-                className={'px-3 py-1.5 rounded-lg border text-xs font-extrabold cursor-pointer ' + inputClass}
-              >
-                {tempUnit === 'C' ? '°C צלזיוס' : '°F פרנהייט'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAirFryer((p) => !p)}
-                className={
-                  'flex-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-extrabold transition-all cursor-pointer ' +
-                  (showAirFryer ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : inputClass)
-                }
-              >
-                💨 {showAirFryer ? 'אייר-פריי פעיל' : 'הצג אייר-פריי'}
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* בורר תצוגה אוטומטי לטלפון נייד (מופיע רק בנייד מחוץ למצב בישול) */}
+        {appScreen === 'cook' && (
+          <>
+          {/* בורר תצוגה אוטומטי לטלפון נייד (מופיע רק בנייד מחוץ למצב בישול) */}
         {deviceType === 'mobile' && !cookingMode && (
           <div className={'grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl border ' + cardClass}>
             <button
               type="button"
-              onClick={() => setMobilePane('both')}
+              onClick={() => setAppScreen('vault')}
               className={
                 'py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ' +
                 (mobilePane === 'both'
@@ -2505,139 +2390,7 @@ export default function Home() {
           )}
         </div>
 
-        {/* שמירת מתכון לספרייה עם חסימה והתראה בשדות חסרים */}
-        {!cookingMode && (
-          <section className={'p-4 rounded-2xl border space-y-3 ' + cardClass}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-xl bg-indigo-500/15 text-indigo-600 flex items-center justify-center text-sm">
-                  💾
-                </span>
-                <h2 className={'text-sm font-black ' + labelTitleClass}>שמור את המתכון לספר המתכונים</h2>
-              </div>
-              <span className={'text-[11px] font-semibold ' + mutedTextClass}>
-                * חובה למלא שם, קטגוריה ראשית ותת-קטגוריה
-              </span>
-            </div>
-
-            {saveValidationError && (
-              <div
-                className={
-                  'px-3.5 py-2 rounded-xl border text-xs font-extrabold ' +
-                  (darkMode ? 'bg-red-950/80 border-red-700 text-red-300' : 'bg-red-50 border-red-400 text-red-800')
-                }
-              >
-                ⚠️ {saveValidationError}
-              </div>
-            )}
-
-            <div className={'grid gap-3 items-start ' + controlsGridClass}>
-              <div>
-                <label className={'text-[11px] font-bold block mb-1 ' + labelTitleClass}>שם המתכון *</label>
-                <input
-                  type="text"
-                  value={recipeName}
-                  onChange={(e) => {
-                    setRecipeName(e.target.value);
-                    if (missingSaveFields.name) setMissingSaveFields((p) => ({ ...p, name: false }));
-                  }}
-                  placeholder="למשל: עוגת שוקולד בחושה"
-                  className={
-                    'w-full px-3 py-2 rounded-xl border text-xs ' +
-                    inputClass +
-                    (missingSaveFields.name ? ' border-red-500 ring-1 ring-red-500' : '')
-                  }
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className={'text-[11px] font-bold block ' + labelTitleClass}>קטגוריה ראשית *</label>
-                <select
-                  value={mainCategory}
-                  onChange={(e) => {
-                    setMainCategory(e.target.value);
-                    setSubCategory('');
-                    if (missingSaveFields.category) setMissingSaveFields((p) => ({ ...p, category: false }));
-                  }}
-                  className={
-                    'w-full px-3 py-2 rounded-xl border text-xs ' +
-                    inputClass +
-                    (missingSaveFields.category ? ' border-red-500 ring-1 ring-red-500' : '')
-                  }
-                >
-                  <option value="">-- בחר קטגוריה ראשית --</option>
-                  {availableCategories.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={customCategory}
-                  onChange={(e) => {
-                    setCustomCategory(e.target.value);
-                    if (missingSaveFields.category) setMissingSaveFields((p) => ({ ...p, category: false }));
-                  }}
-                  placeholder="או כתוב קטגוריה חדשה..."
-                  className={'w-full px-3 py-1.5 rounded-xl border text-[11px] ' + inputClass}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className={'text-[11px] font-bold block ' + labelTitleClass}>תת-קטגוריה (סוג) *</label>
-                <select
-                  value={subCategory}
-                  onChange={(e) => {
-                    setSubCategory(e.target.value);
-                    if (missingSaveFields.subCategory) setMissingSaveFields((p) => ({ ...p, subCategory: false }));
-                  }}
-                  className={
-                    'w-full px-3 py-2 rounded-xl border text-xs ' +
-                    inputClass +
-                    (missingSaveFields.subCategory ? ' border-red-500 ring-1 ring-red-500' : '')
-                  }
-                >
-                  <option value="">-- בחר תת-קטגוריה --</option>
-                  {availableSubCategories.map((sub) => (
-                    <option key={sub} value={sub}>
-                      {sub}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={customSubCategory}
-                  onChange={(e) => {
-                    setCustomSubCategory(e.target.value);
-                    if (missingSaveFields.subCategory) setMissingSaveFields((p) => ({ ...p, subCategory: false }));
-                  }}
-                  placeholder="או תת-קטגוריה חדשה..."
-                  className={'w-full px-3 py-1.5 rounded-xl border text-[11px] ' + inputClass}
-                />
-              </div>
-
-              <div className={'flex flex-col justify-between gap-2.5 ' + (deviceType === 'mobile' ? 'pt-1' : 'pt-5')}>
-                <label className={'flex items-center gap-2 text-xs font-bold cursor-pointer ' + labelTitleClass}>
-                  <input
-                    type="checkbox"
-                    checked={isFavoriteSave}
-                    onChange={(e) => setIsFavoriteSave(e.target.checked)}
-                    className="accent-amber-500 w-4 h-4"
-                  />
-                  <span>סמן כמתכון מועדף ⭐</span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={handleQuickSaveSubmit}
-                  className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white text-xs font-extrabold shadow-md shadow-orange-500/20 transition-all cursor-pointer"
-                >
-                  שמור מתכון בספרייה
-                </button>
-              </div>
-            </div>
-          </section>
+                  </>
         )}
       </div>
 

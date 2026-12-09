@@ -466,95 +466,7 @@ export default function RecipeBookVault({
 
   return (
     <div className="space-y-6">
-      <section className={'p-6 rounded-2xl shadow-sm border space-y-4 ' + surfaceClass}>
-        <div>
-          <h2 className="font-bold text-lg">שמור את המתכון הנוכחי לספרייה</h2>
-          <p className={mutedClass + ' text-xs mt-0.5'}>
-            בחר קטגוריה ותת-קטגוריה (למשל: קינוחים ← עוגות או עוגיות) וסמן מועדפים לפי הצורך
-          </p>
-        </div>
-
-        <form onSubmit={handleSaveClick} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-          <div className="md:col-span-3">
-            <label className={mutedClass + ' block text-xs font-semibold mb-1'}>שם המתכון</label>
-            <input
-              type="text"
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="למשל: עוגת שוקולד בחושה"
-              className={'w-full px-3 py-2 border rounded-xl text-sm focus:outline-none ' + inputClass}
-            />
-          </div>
-
-          <div className="md:col-span-3 space-y-1.5">
-            <label className={mutedClass + ' block text-xs font-semibold'}>קטגוריה ראשית</label>
-            <select
-              value={selectedCategory}
-              onChange={(e) => {
-                const nextCat = e.target.value;
-                setSelectedCategory(nextCat);
-                const firstSub =
-                  (DEFAULT_CATEGORIES[nextCat] && DEFAULT_CATEGORIES[nextCat][0]) || 'כללי';
-                setSelectedSubCategory(firstSub);
-              }}
-              className={'w-full px-3 py-2 border rounded-xl text-sm ' + inputClass}
-            >
-              {availableCategories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              value={customCategory}
-              onChange={(e) => setCustomCategory(e.target.value)}
-              placeholder="או כתוב קטגוריה חדשה..."
-              className={'w-full px-2.5 py-1.5 border rounded-lg text-xs focus:outline-none ' + inputClass}
-            />
-          </div>
-
-          <div className="md:col-span-3 space-y-1.5">
-            <label className={mutedClass + ' block text-xs font-semibold'}>תת-קטגוריה (סוג)</label>
-            <select
-              value={selectedSubCategory}
-              onChange={(e) => setSelectedSubCategory(e.target.value)}
-              className={'w-full px-3 py-2 border rounded-xl text-sm ' + inputClass}
-            >
-              {availableSubCategories.map((sub) => (
-                <option key={sub} value={sub}>
-                  {sub}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              value={customSubCategory}
-              onChange={(e) => setCustomSubCategory(e.target.value)}
-              placeholder="או תת-קטגוריה חדשה..."
-              className={'w-full px-2.5 py-1.5 border rounded-lg text-xs focus:outline-none ' + inputClass}
-            />
-          </div>
-
-          <div className="md:col-span-3 flex flex-col gap-2">
-            <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
-              <input
-                type="checkbox"
-                checked={newFavorite}
-                onChange={(e) => setNewFavorite(e.target.checked)}
-                className="rounded accent-amber-500"
-              />
-              <span>סמן כמתכון מועדף ⭐</span>
-            </label>
-            <button
-              type="submit"
-              className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-sm cursor-pointer"
-            >
-              שמור מתכון
-            </button>
-          </div>
-        </form>
-      </section>
+      
 
       <section className={'p-6 rounded-2xl shadow-sm border space-y-4 ' + surfaceClass}>
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1191,7 +1103,7 @@ export default function RecipeBookVault({
                             onClick={() => onLoadRecipeToScaler(rec)}
                             className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs cursor-pointer"
                           >
-                            פתח בממיר
+                            השתמש במתכון
                           </button>
                           <button
                             type="button"
@@ -1443,7 +1355,7 @@ export default function RecipeBookVault({
                             onClick={() => onLoadRecipeToScaler(rec)}
                             className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs cursor-pointer"
                           >
-                            פתח בממיר
+                            השתמש במתכון
                           </button>
                           <button
                             type="button"
