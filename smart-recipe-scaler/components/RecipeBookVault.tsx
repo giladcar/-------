@@ -465,75 +465,79 @@ export default function RecipeBookVault({
     : 'bg-white text-stone-900 border-stone-300 focus:border-amber-500';
 
   return (
-    <div className="space-y-6">
-      
-
-      <section className={'p-6 rounded-2xl shadow-sm border space-y-4 ' + surfaceClass}>
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+    <div className="space-y-5">
+      <section className={'p-4 sm:p-6 rounded-3xl shadow-sm border space-y-4 ' + surfaceClass}>
+        {/* כותרת וסרגל ייצוא ספר מתכונים מותאם לנייד וטאבלט */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
           <div>
-            <h2 className="font-bold text-lg">
-              מתכונים שמורים ({savedRecipes.length}) • מועדפים (
-              {savedRecipes.filter((r) => r.favorite).length})
+            <h2 className="font-black text-base sm:text-lg flex flex-wrap items-center gap-2">
+              <span>📚 מתכונים שמורים ({savedRecipes.length})</span>
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600">
+                ⭐ {savedRecipes.filter((r) => r.favorite).length} מועדפים
+              </span>
             </h2>
-            <p className={mutedClass + ' text-xs'}>
-              סמן תיבת בחירה למתכונים לייצוא &ldquo;רק נבחרים&rdquo;, ערוך מתכון ישירות, או סמן ⭐ למועדפים
+            <p className={mutedClass + ' text-xs mt-1'}>
+              בחר מתכונים לייצוא, סמן ⭐ למועדפים, או לחץ &ldquo;השתמש במתכון&rdquo; להתאמת כמויות
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2">
             <input
               type="text"
               value={bookTitle}
               onChange={(e) => setBookTitle(e.target.value)}
               placeholder="כותרת לספר המתכונים..."
-              className={'w-48 px-3 py-2 border rounded-xl text-xs ' + inputClass}
+              className={'w-full sm:w-44 px-3 py-2.5 border rounded-xl text-xs ' + inputClass}
               title="כותרת ספר המתכונים"
             />
 
-            <select
-              value={exportScope}
-              onChange={(e) => setExportScope(e.target.value as BookExportScope)}
-              className={'px-3 py-2 border rounded-xl text-xs font-semibold ' + inputClass}
-            >
-              <option value="all">ספר מתכונים: הכל</option>
-              <option value="selected">ספר מתכונים: רק נבחרים</option>
-              <option value="favorites">ספר מתכונים: רק מועדפים</option>
-            </select>
+            <div className="grid grid-cols-2 sm:flex items-center gap-2">
+              <select
+                value={exportScope}
+                onChange={(e) => setExportScope(e.target.value as BookExportScope)}
+                className={'w-full sm:w-auto px-3 py-2.5 border rounded-xl text-xs font-semibold ' + inputClass}
+              >
+                <option value="all">ייצוא: הכל</option>
+                <option value="selected">ייצוא: נבחרים</option>
+                <option value="favorites">ייצוא: מועדפים</option>
+              </select>
 
-            <button
-              type="button"
-              onClick={() => setBookOpen(!bookOpen)}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer"
-            >
-              {bookOpen ? 'סגור ספר מתכונים' : 'הוצא לספר מתכונים'}
-            </button>
+              <button
+                type="button"
+                onClick={() => setBookOpen(!bookOpen)}
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs shadow-xs cursor-pointer transition-all"
+              >
+                {bookOpen ? 'סגור ספר' : '📖 הוצא לספר'}
+              </button>
+            </div>
           </div>
         </div>
 
+        {/* סרגל פעולות מרובות — רשת 2x2 מסודרת בנייד, שורה אחת בטאבלט/מחשב */}
         {savedRecipes.length > 0 && (
           <div
             dir="rtl"
             className={
-              'p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ' +
+              'p-3 rounded-2xl border space-y-2.5 ' +
               (darkMode
                 ? 'bg-slate-800/70 border-slate-700'
                 : 'bg-amber-50/60 border-amber-200/80')
             }
           >
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleToggleSelectAll}
                 className={
-                  'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ' +
+                  'px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer text-center ' +
                   (allSelected
-                    ? 'bg-amber-500 border-amber-500 text-stone-950'
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-500 border-amber-500 text-white shadow-xs'
                     : darkMode
                     ? 'bg-slate-900 border-slate-600 text-slate-200 hover:bg-slate-700'
                     : 'bg-white border-stone-300 text-stone-800 hover:bg-stone-100')
                 }
               >
-                {allSelected ? '☑ בטל בחירת הכל' : '☐ בחר הכל'}
+                {allSelected ? '☑ בטל הכל' : '☐ בחר הכל'}
               </button>
 
               <button
@@ -541,27 +545,13 @@ export default function RecipeBookVault({
                 disabled={selectedCount === 0}
                 onClick={() => setBulkConfirmAction('favorite')}
                 className={
-                  'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ' +
+                  'px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer text-center disabled:opacity-40 disabled:cursor-not-allowed ' +
                   (darkMode
                     ? 'bg-amber-950/70 border-amber-600/60 text-amber-300 hover:bg-amber-900/70'
                     : 'bg-amber-100/90 border-amber-300 text-amber-950 hover:bg-amber-200/80')
                 }
               >
-                ⭐ כל מסומן להפוך לכוכב
-              </button>
-
-              <button
-                type="button"
-                disabled={selectedCount === 0}
-                onClick={() => setBulkConfirmAction('delete')}
-                className={
-                  'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ' +
-                  (darkMode
-                    ? 'bg-red-950/70 border-red-700/70 text-red-300 hover:bg-red-900/70'
-                    : 'bg-red-50 border-red-300 text-red-800 hover:bg-red-100')
-                }
-              >
-                🗑️ מחק את כל המסומנים
+                ⭐ סמן בכוכב
               </button>
 
               <button
@@ -569,19 +559,44 @@ export default function RecipeBookVault({
                 disabled={selectedCount === 0}
                 onClick={openBulkMoveModal}
                 className={
-                  'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ' +
+                  'px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer text-center disabled:opacity-40 disabled:cursor-not-allowed ' +
                   (darkMode
                     ? 'bg-indigo-950/70 border-indigo-600/70 text-indigo-300 hover:bg-indigo-900/70'
                     : 'bg-indigo-50 border-indigo-300 text-indigo-900 hover:bg-indigo-100')
                 }
               >
-                📁 העבר מסומנים לקטגוריה
+                📁 העבר קטגוריה
+              </button>
+
+              <button
+                type="button"
+                disabled={selectedCount === 0}
+                onClick={() => setBulkConfirmAction('delete')}
+                className={
+                  'px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer text-center disabled:opacity-40 disabled:cursor-not-allowed ' +
+                  (darkMode
+                    ? 'bg-red-950/70 border-red-700/70 text-red-300 hover:bg-red-900/70'
+                    : 'bg-red-50 border-red-300 text-red-800 hover:bg-red-100')
+                }
+              >
+                🗑️ מחק מסומנים
               </button>
             </div>
 
-            <span className={mutedClass + ' text-xs font-semibold'}>
-              מסומנים: {selectedCount} מתוך {savedRecipes.length}
-            </span>
+            <div className="flex items-center justify-between text-[11px] font-semibold px-0.5">
+              <span className={mutedClass}>
+                מסומנים: <strong className={darkMode ? 'text-amber-300' : 'text-amber-700'}>{selectedCount}</strong> מתוך {savedRecipes.length}
+              </span>
+              {selectedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds({})}
+                  className="text-orange-600 hover:underline font-bold cursor-pointer"
+                >
+                  נקה בחירה
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -593,7 +608,7 @@ export default function RecipeBookVault({
           >
             <div
               className={
-                'w-full max-w-md p-6 rounded-2xl border shadow-2xl space-y-4 ' +
+                'w-full max-w-md p-6 rounded-3xl border shadow-2xl space-y-4 ' +
                 (darkMode
                   ? 'bg-slate-900 border-slate-700 text-slate-100'
                   : 'bg-white border-stone-200 text-stone-900')
@@ -611,7 +626,7 @@ export default function RecipeBookVault({
                   type="button"
                   onClick={handleCancelBulkAction}
                   className={
-                    'px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer ' +
+                    'px-4 py-2.5 rounded-xl text-xs font-bold border cursor-pointer ' +
                     (darkMode
                       ? 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
                       : 'bg-stone-100 border-stone-300 text-stone-800 hover:bg-stone-200')
@@ -623,10 +638,10 @@ export default function RecipeBookVault({
                   type="button"
                   onClick={handleConfirmBulkAction}
                   className={
-                    'px-4 py-2 rounded-xl text-xs font-extrabold text-white cursor-pointer ' +
+                    'px-4 py-2.5 rounded-xl text-xs font-extrabold text-white cursor-pointer ' +
                     (bulkConfirmAction === 'delete'
                       ? 'bg-red-600 hover:bg-red-500'
-                      : 'bg-amber-500 hover:bg-amber-400 text-stone-950')
+                      : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600')
                   }
                 >
                   כן
@@ -700,26 +715,27 @@ export default function RecipeBookVault({
           </div>
         )}
 
+        {/* הגדרות הצגת קטגוריית כוכבים */}
         {savedRecipes.length > 0 && (
           <div
             dir="rtl"
             className={
-              'p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ' +
+              'p-3 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ' +
               (darkMode
                 ? 'bg-slate-900/80 border-slate-700'
-                : 'bg-stone-50 border-stone-200')
+                : 'bg-stone-50/90 border-stone-200/80')
             }
           >
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={toggleShowStarredCategory}
                 className={
-                  'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ' +
+                  'px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer text-right sm:text-center ' +
                   (showStarredCategory
                     ? darkMode
                       ? 'bg-amber-950/80 border-amber-500/70 text-amber-300'
-                      : 'bg-amber-100 border-amber-400 text-amber-950'
+                      : 'bg-amber-100/90 border-amber-300 text-amber-950'
                     : darkMode
                     ? 'bg-slate-800 border-slate-700 text-slate-400'
                     : 'bg-white border-stone-300 text-stone-500')
@@ -733,7 +749,7 @@ export default function RecipeBookVault({
                   type="button"
                   onClick={toggleKeepStarredInRegularDefault}
                   className={
-                    'px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ' +
+                    'px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer text-right sm:text-center ' +
                     (keepStarredInRegularDefault
                       ? darkMode
                         ? 'bg-sky-950/70 border-sky-600/60 text-sky-300'
@@ -743,17 +759,10 @@ export default function RecipeBookVault({
                       : 'bg-white border-stone-300 text-stone-600')
                   }
                 >
-                  📌 הצג מסומנים בכוכב גם בקטגוריה רגילה:{' '}
-                  {keepStarredInRegularDefault ? 'דלוק' : 'כבוי'}
+                  📌 הצג גם בקטגוריה רגילה: {keepStarredInRegularDefault ? 'דלוק' : 'כבוי'}
                 </button>
               )}
             </div>
-
-            {showStarredCategory && starredRecipes.length > 0 && (
-              <span className={mutedClass + ' text-[11px]'}>
-                ניתן לשנות גם לכל כוכב בנפרד בכרטיס המתכון
-              </span>
-            )}
           </div>
         )}
 
@@ -766,7 +775,7 @@ export default function RecipeBookVault({
             <form
               onSubmit={handleConfirmBulkMove}
               className={
-                'w-full max-w-md p-6 rounded-2xl border shadow-2xl space-y-4 ' +
+                'w-full max-w-md p-6 rounded-3xl border shadow-2xl space-y-4 ' +
                 (darkMode
                   ? 'bg-slate-900 border-slate-700 text-slate-100'
                   : 'bg-white border-stone-200 text-stone-900')
@@ -861,525 +870,508 @@ export default function RecipeBookVault({
         )}
 
         {savedRecipes.length === 0 ? (
-          <div className={mutedClass + ' text-sm py-8 text-center border border-dashed rounded-xl'}>
-            עדיין לא נשמרו מתכונים. שמור את המתכון הנוכחי בטופס למעלה כדי להתחיל.
+          <div className={mutedClass + ' text-sm py-10 text-center border rounded-2xl'}>
+            עדיין לא נשמרו מתכונים. שמור מתכון ממסך הבישול כדי להתחיל.
           </div>
         ) : (
-          <div className="space-y-6">
-            {/* קטגוריית מסומנים בכוכב (כאשר דלוקה ויש מתכוני כוכב) */}
+          <div className="space-y-5">
+            {/* קטגוריית מסומנים בכוכב */}
             {showStarredCategory && starredRecipes.length > 0 && (
               <div
                 dir="rtl"
                 className={
-                  'p-4 rounded-2xl border space-y-3 ' +
+                  'p-3.5 sm:p-4 rounded-2xl border space-y-3 ' +
                   (darkMode
-                    ? 'bg-amber-950/20 border-amber-500/40'
-                    : 'bg-amber-50/70 border-amber-300/80')
+                    ? 'bg-amber-950/20 border-amber-500/35'
+                    : 'bg-amber-50/70 border-amber-300/75')
                 }
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-black text-sm sm:text-base flex items-center gap-1.5 text-amber-500">
+                  <h3 className="font-black text-sm sm:text-base flex items-center gap-1.5 text-amber-600">
                     <span>⭐ מסומנים בכוכב ({starredRecipes.length})</span>
                   </h3>
-                  <span className={mutedClass + ' text-[11px]'}>
-                    לכל כוכב בנפרד ניתן לבחור אם להציג אותו גם בקטגוריה הרגילה למטה
-                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {starredRecipes.map((rec) => {
-              const isSelected = !!selectedIds[rec.id];
-              const isEditing = editingId === rec.id;
+                    const isSelected = !!selectedIds[rec.id];
+                    const isEditing = editingId === rec.id;
 
-              return (
-                <div
-                  key={rec.id}
-                  className={
-                    'p-4 rounded-xl border flex flex-col justify-between gap-3 ' +
-                    (darkMode
-                      ? 'bg-slate-800/60 border-slate-700'
-                      : 'bg-stone-50/70 border-stone-200')
-                  }
-                >
-                  {isEditing ? (
-                    <div className="space-y-2.5">
-                      <input
-                        type="text"
-                        value={editTitle}
-                        onChange={(e) => setEditTitle(e.target.value)}
-                        placeholder="שם המתכון"
-                        className={'w-full px-3 py-1.5 border rounded-lg text-sm font-bold ' + inputClass}
-                      />
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={editCategory}
-                          onChange={(e) => setEditCategory(e.target.value)}
-                          placeholder="קטגוריה"
-                          className={'w-full px-2.5 py-1.5 border rounded-lg text-xs ' + inputClass}
-                        />
-                        <input
-                          type="text"
-                          value={editSubCategory}
-                          onChange={(e) => setEditSubCategory(e.target.value)}
-                          placeholder="תת-קטגוריה"
-                          className={'w-full px-2.5 py-1.5 border rounded-lg text-xs ' + inputClass}
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className={mutedClass + ' text-[11px]'}>מנות במקור:</label>
-                          <input
-                            type="number"
-                            min={1}
-                            value={editOriginalServings}
-                            onChange={(e) => setEditOriginalServings(Number(e.target.value))}
-                            className={'w-full px-2 py-1 border rounded-lg text-xs text-center ' + inputClass}
-                          />
-                        </div>
-                        <div>
-                          <label className={mutedClass + ' text-[11px]'}>מנות רצוי:</label>
-                          <input
-                            type="number"
-                            min={1}
-                            value={editTargetServings}
-                            onChange={(e) => setEditTargetServings(Number(e.target.value))}
-                            className={'w-full px-2 py-1 border rounded-lg text-xs text-center ' + inputClass}
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className={mutedClass + ' text-[11px]'}>מצרכים:</label>
-                        <textarea
-                          rows={4}
-                          value={editIngredients}
-                          onChange={(e) => setEditIngredients(e.target.value)}
-                          className={'w-full p-2 border rounded-lg text-xs ' + inputClass}
-                        />
-                      </div>
-                      <div>
-                        <label className={mutedClass + ' text-[11px]'}>שלבי הכנה:</label>
-                        <textarea
-                          rows={3}
-                          value={editSteps}
-                          onChange={(e) => setEditSteps(e.target.value)}
-                          className={'w-full p-2 border rounded-lg text-xs ' + inputClass}
-                        />
-                      </div>
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(null)}
-                          className={
-                            'px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ' +
-                            (darkMode ? 'bg-slate-700 text-slate-200' : 'bg-stone-200 text-stone-700')
-                          }
-                        >
-                          ביטול
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => saveEditedRecipe(rec)}
-                          className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer"
-                        >
-                          שמור שינויים
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2.5">
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => toggleSelectId(rec.id)}
-                            className="mt-1 rounded accent-amber-500 cursor-pointer"
-                            title="בחר לספר המתכונים"
-                          />
-                          <div>
-                            <div className="font-bold text-base flex items-center gap-1.5">
-                              <span>{rec.title}</span>
-                              {rec.favorite && <span className="text-amber-400">⭐</span>}
+                    return (
+                      <div
+                        key={rec.id}
+                        className={
+                          'p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-all ' +
+                          (darkMode
+                            ? 'bg-slate-900/90 border-slate-700/90'
+                            : 'bg-white border-stone-200/90 shadow-xs')
+                        }
+                      >
+                        {isEditing ? (
+                          <div className="space-y-2.5">
+                            <input
+                              type="text"
+                              value={editTitle}
+                              onChange={(e) => setEditTitle(e.target.value)}
+                              placeholder="שם המתכון"
+                              className={'w-full px-3 py-2 border rounded-xl text-sm font-bold ' + inputClass}
+                            />
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                value={editCategory}
+                                onChange={(e) => setEditCategory(e.target.value)}
+                                placeholder="קטגוריה"
+                                className={'w-full px-2.5 py-2 border rounded-xl text-xs ' + inputClass}
+                              />
+                              <input
+                                type="text"
+                                value={editSubCategory}
+                                onChange={(e) => setEditSubCategory(e.target.value)}
+                                placeholder="תת-קטגוריה"
+                                className={'w-full px-2.5 py-2 border rounded-xl text-xs ' + inputClass}
+                              />
                             </div>
-                            <div className="flex flex-wrap gap-1.5 mt-1">
-                              <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-500 font-semibold">
-                                {rec.category}
-                              </span>
-                              <span
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className={mutedClass + ' text-[11px]'}>מנות במקור:</label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={editOriginalServings}
+                                  onChange={(e) => setEditOriginalServings(Number(e.target.value))}
+                                  className={'w-full px-2 py-1.5 border rounded-xl text-xs text-center ' + inputClass}
+                                />
+                              </div>
+                              <div>
+                                <label className={mutedClass + ' text-[11px]'}>מנות רצוי:</label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={editTargetServings}
+                                  onChange={(e) => setEditTargetServings(Number(e.target.value))}
+                                  className={'w-full px-2 py-1.5 border rounded-xl text-xs text-center ' + inputClass}
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <label className={mutedClass + ' text-[11px]'}>מצרכים:</label>
+                              <textarea
+                                rows={4}
+                                value={editIngredients}
+                                onChange={(e) => setEditIngredients(e.target.value)}
+                                className={'w-full p-2.5 border rounded-xl text-xs ' + inputClass}
+                              />
+                            </div>
+                            <div>
+                              <label className={mutedClass + ' text-[11px]'}>שלבי הכנה:</label>
+                              <textarea
+                                rows={3}
+                                value={editSteps}
+                                onChange={(e) => setEditSteps(e.target.value)}
+                                className={'w-full p-2.5 border rounded-xl text-xs ' + inputClass}
+                              />
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingId(null)}
                                 className={
-                                  'text-[11px] px-2 py-0.5 rounded-full font-medium ' +
-                                  (darkMode
-                                    ? 'bg-slate-700 text-slate-300'
-                                    : 'bg-stone-200/80 text-stone-700')
+                                  'px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ' +
+                                  (darkMode ? 'bg-slate-700 text-slate-200' : 'bg-stone-200 text-stone-700')
                                 }
                               >
-                                {rec.subCategory}
-                              </span>
-                              {rec.favorite && showStarredCategory && (
-                                <button
-                                  type="button"
-                                  onClick={() => togglePerRecipeInRegular(rec.id)}
-                                  title="הגדרה פרטנית לכוכב זה: לחץ כדי לבחור אם יופיע גם בקטגוריה הרגילה או רק בקטגוריית הכוכבים"
-                                  className={
-                                    'text-[11px] px-2 py-0.5 rounded-full font-bold border transition cursor-pointer ' +
-                                    (isRecipeShownInRegular(rec)
-                                      ? darkMode
-                                        ? 'bg-sky-950/80 border-sky-700/70 text-sky-300 hover:bg-sky-900'
-                                        : 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
-                                      : darkMode
-                                      ? 'bg-amber-950/80 border-amber-600/70 text-amber-300 hover:bg-amber-900'
-                                      : 'bg-amber-100 border-amber-400 text-amber-900 hover:bg-amber-200')
-                                  }
-                                >
-                                  {isRecipeShownInRegular(rec)
-                                    ? '📌 גם בקטגוריה רגילה'
-                                    : '⭐ רק בכוכבים'}
-                                </button>
-                              )}
-                              <span className={mutedClass + ' text-[11px] py-0.5'}>
-                                {rec.targetServings} מנות
-                              </span>
+                                ביטול
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => saveEditedRecipe(rec)}
+                                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs cursor-pointer"
+                              >
+                                שמור שינויים
+                              </button>
                             </div>
                           </div>
-                        </div>
+                        ) : (
+                          <>
+                            <div className="flex items-start justify-between gap-2.5">
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={() => toggleSelectId(rec.id)}
+                                  className="mt-1.5 w-4 h-4 rounded accent-amber-500 cursor-pointer shrink-0"
+                                  title="בחר לספר המתכונים"
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-black text-sm sm:text-base leading-snug break-words">
+                                    {rec.title}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                    <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 font-bold">
+                                      {rec.category}
+                                    </span>
+                                    <span
+                                      className={
+                                        'text-[11px] px-2.5 py-0.5 rounded-full font-semibold ' +
+                                        (darkMode
+                                          ? 'bg-slate-800 text-slate-300'
+                                          : 'bg-stone-100 text-stone-700')
+                                      }
+                                    >
+                                      {rec.subCategory}
+                                    </span>
+                                    <span className={mutedClass + ' text-[11px] font-semibold'}>
+                                      • {rec.targetServings} מנות
+                                    </span>
+                                    {rec.favorite && showStarredCategory && (
+                                      <button
+                                        type="button"
+                                        onClick={() => togglePerRecipeInRegular(rec.id)}
+                                        className={
+                                          'text-[11px] px-2 py-0.5 rounded-full font-bold border transition cursor-pointer ' +
+                                          (isRecipeShownInRegular(rec)
+                                            ? darkMode
+                                              ? 'bg-sky-950/80 border-sky-700/70 text-sky-300'
+                                              : 'bg-sky-50 border-sky-300 text-sky-800'
+                                            : darkMode
+                                            ? 'bg-amber-950/80 border-amber-600/70 text-amber-300'
+                                            : 'bg-amber-100 border-amber-300 text-amber-900')
+                                        }
+                                      >
+                                        {isRecipeShownInRegular(rec) ? '📌 גם ברגילה' : '⭐ רק בכוכבים'}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
 
-                        <button
-                          type="button"
-                          onClick={() => onToggleFavorite(rec.id)}
-                          className="text-lg leading-none cursor-pointer px-1"
-                          title={rec.favorite ? 'הסר ממועדפים' : 'הוסף למועדפים'}
-                        >
-                          {rec.favorite ? '⭐' : '☆'}
-                        </button>
+                              <button
+                                type="button"
+                                onClick={() => onToggleFavorite(rec.id)}
+                                className="w-9 h-9 rounded-xl flex items-center justify-center text-lg hover:bg-amber-500/10 cursor-pointer shrink-0"
+                                title={rec.favorite ? 'הסר ממועדפים' : 'הוסף למועדפים'}
+                              >
+                                {rec.favorite ? '⭐' : '☆'}
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-stone-500/15">
+                              <input
+                                type="text"
+                                defaultValue={rec.category}
+                                onBlur={(e) =>
+                                  onUpdateRecipeCategory(
+                                    rec.id,
+                                    e.target.value.trim() || rec.category,
+                                    rec.subCategory
+                                  )
+                                }
+                                className={'w-full px-2.5 py-1.5 border rounded-xl text-[11px] ' + inputClass}
+                                title="שנה קטגוריה"
+                              />
+                              <input
+                                type="text"
+                                defaultValue={rec.subCategory}
+                                onBlur={(e) =>
+                                  onUpdateRecipeCategory(
+                                    rec.id,
+                                    rec.category,
+                                    e.target.value.trim() || rec.subCategory
+                                  )
+                                }
+                                className={'w-full px-2.5 py-1.5 border rounded-xl text-[11px] ' + inputClass}
+                                title="שנה תת-קטגוריה"
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-12 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onLoadRecipeToScaler(rec)}
+                                className="col-span-6 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-xs shadow-xs cursor-pointer transition-all"
+                              >
+                                🍳 השתמש במתכון
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => startEditingRecipe(rec)}
+                                className={
+                                  'col-span-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ' +
+                                  (darkMode
+                                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                                    : 'bg-stone-50 border-stone-300 text-stone-700 hover:bg-stone-100')
+                                }
+                              >
+                                עריכה
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (
+                                    typeof window === 'undefined' ||
+                                    window.confirm(
+                                      'האם אתה בטוח שאתה רוצה למחוק את "' + rec.title + '"?'
+                                    )
+                                  ) {
+                                    onDeleteRecipe(rec.id);
+                                  }
+                                }}
+                                className="col-span-3 py-2 rounded-xl bg-red-600/12 hover:bg-red-600 text-red-600 hover:text-white font-bold text-xs transition-colors cursor-pointer"
+                              >
+                                מחק
+                              </button>
+                            </div>
+                          </>
+                        )}
                       </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-500/15">
-                        <div className="flex items-center gap-1.5 text-xs">
-                          <input
-                            type="text"
-                            defaultValue={rec.category}
-                            onBlur={(e) =>
-                              onUpdateRecipeCategory(
-                                rec.id,
-                                e.target.value.trim() || rec.category,
-                                rec.subCategory
-                              )
-                            }
-                            className={'w-24 px-2 py-1 border rounded-lg text-[11px] ' + inputClass}
-                            title="שנה קטגוריה"
-                          />
-                          <span className={mutedClass}>←</span>
-                          <input
-                            type="text"
-                            defaultValue={rec.subCategory}
-                            onBlur={(e) =>
-                              onUpdateRecipeCategory(
-                                rec.id,
-                                rec.category,
-                                e.target.value.trim() || rec.subCategory
-                              )
-                            }
-                            className={'w-24 px-2 py-1 border rounded-lg text-[11px] ' + inputClass}
-                            title="שנה תת-קטגוריה"
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => startEditingRecipe(rec)}
-                            className={
-                              'px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ' +
-                              (darkMode
-                                ? 'bg-slate-700 border-slate-600 text-slate-200 hover:bg-slate-600'
-                                : 'bg-white border-stone-300 text-stone-700 hover:bg-stone-100')
-                            }
-                          >
-                            עריכה
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onLoadRecipeToScaler(rec)}
-                            className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs cursor-pointer"
-                          >
-                            השתמש במתכון
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (
-                                typeof window === 'undefined' ||
-                                window.confirm(
-                                  'האם אתה בטוח שאתה רוצה למחוק את "' + rec.title + '"?'
-                                )
-                              ) {
-                                onDeleteRecipe(rec.id);
-                              }
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-red-600/15 hover:bg-red-600 text-red-500 hover:text-white font-semibold text-xs transition-colors cursor-pointer"
-                          >
-                            מחק
-                          </button>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              );
-            })}
+                    );
+                  })}
                 </div>
               </div>
             )}
 
             {/* רשימת המתכונים בקטגוריות הרגילות */}
             {regularVisibleRecipes.length === 0 ? (
-              <div className={mutedClass + ' text-xs py-6 text-center border border-dashed rounded-xl'}>
+              <div className={mutedClass + ' text-xs py-6 text-center border rounded-2xl'}>
                 כל המתכונים שלך מסומנים בכוכב ומוצגים למעלה בקטגוריית &quot;מסומנים בכוכב&quot; ⭐
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {regularVisibleRecipes.map((rec) => {
-              const isSelected = !!selectedIds[rec.id];
-              const isEditing = editingId === rec.id;
+                  const isSelected = !!selectedIds[rec.id];
+                  const isEditing = editingId === rec.id;
 
-              return (
-                <div
-                  key={rec.id}
-                  className={
-                    'p-4 rounded-xl border flex flex-col justify-between gap-3 ' +
-                    (darkMode
-                      ? 'bg-slate-800/60 border-slate-700'
-                      : 'bg-stone-50/70 border-stone-200')
-                  }
-                >
-                  {isEditing ? (
-                    <div className="space-y-2.5">
-                      <input
-                        type="text"
-                        value={editTitle}
-                        onChange={(e) => setEditTitle(e.target.value)}
-                        placeholder="שם המתכון"
-                        className={'w-full px-3 py-1.5 border rounded-lg text-sm font-bold ' + inputClass}
-                      />
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={editCategory}
-                          onChange={(e) => setEditCategory(e.target.value)}
-                          placeholder="קטגוריה"
-                          className={'w-full px-2.5 py-1.5 border rounded-lg text-xs ' + inputClass}
-                        />
-                        <input
-                          type="text"
-                          value={editSubCategory}
-                          onChange={(e) => setEditSubCategory(e.target.value)}
-                          placeholder="תת-קטגוריה"
-                          className={'w-full px-2.5 py-1.5 border rounded-lg text-xs ' + inputClass}
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className={mutedClass + ' text-[11px]'}>מנות במקור:</label>
+                  return (
+                    <div
+                      key={rec.id}
+                      className={
+                        'p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-all ' +
+                        (darkMode
+                          ? 'bg-slate-900/90 border-slate-700/90'
+                          : 'bg-white border-stone-200/90 shadow-xs')
+                      }
+                    >
+                      {isEditing ? (
+                        <div className="space-y-2.5">
                           <input
-                            type="number"
-                            min={1}
-                            value={editOriginalServings}
-                            onChange={(e) => setEditOriginalServings(Number(e.target.value))}
-                            className={'w-full px-2 py-1 border rounded-lg text-xs text-center ' + inputClass}
+                            type="text"
+                            value={editTitle}
+                            onChange={(e) => setEditTitle(e.target.value)}
+                            placeholder="שם המתכון"
+                            className={'w-full px-3 py-2 border rounded-xl text-sm font-bold ' + inputClass}
                           />
-                        </div>
-                        <div>
-                          <label className={mutedClass + ' text-[11px]'}>מנות רצוי:</label>
-                          <input
-                            type="number"
-                            min={1}
-                            value={editTargetServings}
-                            onChange={(e) => setEditTargetServings(Number(e.target.value))}
-                            className={'w-full px-2 py-1 border rounded-lg text-xs text-center ' + inputClass}
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className={mutedClass + ' text-[11px]'}>מצרכים:</label>
-                        <textarea
-                          rows={4}
-                          value={editIngredients}
-                          onChange={(e) => setEditIngredients(e.target.value)}
-                          className={'w-full p-2 border rounded-lg text-xs ' + inputClass}
-                        />
-                      </div>
-                      <div>
-                        <label className={mutedClass + ' text-[11px]'}>שלבי הכנה:</label>
-                        <textarea
-                          rows={3}
-                          value={editSteps}
-                          onChange={(e) => setEditSteps(e.target.value)}
-                          className={'w-full p-2 border rounded-lg text-xs ' + inputClass}
-                        />
-                      </div>
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(null)}
-                          className={
-                            'px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ' +
-                            (darkMode ? 'bg-slate-700 text-slate-200' : 'bg-stone-200 text-stone-700')
-                          }
-                        >
-                          ביטול
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => saveEditedRecipe(rec)}
-                          className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer"
-                        >
-                          שמור שינויים
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2.5">
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => toggleSelectId(rec.id)}
-                            className="mt-1 rounded accent-amber-500 cursor-pointer"
-                            title="בחר לספר המתכונים"
-                          />
-                          <div>
-                            <div className="font-bold text-base flex items-center gap-1.5">
-                              <span>{rec.title}</span>
-                              {rec.favorite && <span className="text-amber-400">⭐</span>}
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              value={editCategory}
+                              onChange={(e) => setEditCategory(e.target.value)}
+                              placeholder="קטגוריה"
+                              className={'w-full px-2.5 py-2 border rounded-xl text-xs ' + inputClass}
+                            />
+                            <input
+                              type="text"
+                              value={editSubCategory}
+                              onChange={(e) => setEditSubCategory(e.target.value)}
+                              placeholder="תת-קטגוריה"
+                              className={'w-full px-2.5 py-2 border rounded-xl text-xs ' + inputClass}
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className={mutedClass + ' text-[11px]'}>מנות במקור:</label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={editOriginalServings}
+                                onChange={(e) => setEditOriginalServings(Number(e.target.value))}
+                                className={'w-full px-2 py-1.5 border rounded-xl text-xs text-center ' + inputClass}
+                              />
                             </div>
-                            <div className="flex flex-wrap gap-1.5 mt-1">
-                              <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-500 font-semibold">
-                                {rec.category}
-                              </span>
-                              <span
-                                className={
-                                  'text-[11px] px-2 py-0.5 rounded-full font-medium ' +
-                                  (darkMode
-                                    ? 'bg-slate-700 text-slate-300'
-                                    : 'bg-stone-200/80 text-stone-700')
-                                }
-                              >
-                                {rec.subCategory}
-                              </span>
-                              {rec.favorite && showStarredCategory && (
-                                <button
-                                  type="button"
-                                  onClick={() => togglePerRecipeInRegular(rec.id)}
-                                  title="הגדרה פרטנית לכוכב זה: לחץ כדי לבחור אם יופיע גם בקטגוריה הרגילה או רק בקטגוריית הכוכבים"
-                                  className={
-                                    'text-[11px] px-2 py-0.5 rounded-full font-bold border transition cursor-pointer ' +
-                                    (isRecipeShownInRegular(rec)
-                                      ? darkMode
-                                        ? 'bg-sky-950/80 border-sky-700/70 text-sky-300 hover:bg-sky-900'
-                                        : 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
-                                      : darkMode
-                                      ? 'bg-amber-950/80 border-amber-600/70 text-amber-300 hover:bg-amber-900'
-                                      : 'bg-amber-100 border-amber-400 text-amber-900 hover:bg-amber-200')
-                                  }
-                                >
-                                  {isRecipeShownInRegular(rec)
-                                    ? '📌 גם בקטגוריה רגילה'
-                                    : '⭐ רק בכוכבים'}
-                                </button>
-                              )}
-                              <span className={mutedClass + ' text-[11px] py-0.5'}>
-                                {rec.targetServings} מנות
-                              </span>
+                            <div>
+                              <label className={mutedClass + ' text-[11px]'}>מנות רצוי:</label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={editTargetServings}
+                                onChange={(e) => setEditTargetServings(Number(e.target.value))}
+                                className={'w-full px-2 py-1.5 border rounded-xl text-xs text-center ' + inputClass}
+                              />
                             </div>
                           </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => onToggleFavorite(rec.id)}
-                          className="text-lg leading-none cursor-pointer px-1"
-                          title={rec.favorite ? 'הסר ממועדפים' : 'הוסף למועדפים'}
-                        >
-                          {rec.favorite ? '⭐' : '☆'}
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-500/15">
-                        <div className="flex items-center gap-1.5 text-xs">
-                          <input
-                            type="text"
-                            defaultValue={rec.category}
-                            onBlur={(e) =>
-                              onUpdateRecipeCategory(
-                                rec.id,
-                                e.target.value.trim() || rec.category,
-                                rec.subCategory
-                              )
-                            }
-                            className={'w-24 px-2 py-1 border rounded-lg text-[11px] ' + inputClass}
-                            title="שנה קטגוריה"
-                          />
-                          <span className={mutedClass}>←</span>
-                          <input
-                            type="text"
-                            defaultValue={rec.subCategory}
-                            onBlur={(e) =>
-                              onUpdateRecipeCategory(
-                                rec.id,
-                                rec.category,
-                                e.target.value.trim() || rec.subCategory
-                              )
-                            }
-                            className={'w-24 px-2 py-1 border rounded-lg text-[11px] ' + inputClass}
-                            title="שנה תת-קטגוריה"
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => startEditingRecipe(rec)}
-                            className={
-                              'px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ' +
-                              (darkMode
-                                ? 'bg-slate-700 border-slate-600 text-slate-200 hover:bg-slate-600'
-                                : 'bg-white border-stone-300 text-stone-700 hover:bg-stone-100')
-                            }
-                          >
-                            עריכה
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onLoadRecipeToScaler(rec)}
-                            className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs cursor-pointer"
-                          >
-                            השתמש במתכון
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (
-                                typeof window === 'undefined' ||
-                                window.confirm(
-                                  'האם אתה בטוח שאתה רוצה למחוק את "' + rec.title + '"?'
-                                )
-                              ) {
-                                onDeleteRecipe(rec.id);
+                          <div>
+                            <label className={mutedClass + ' text-[11px]'}>מצרכים:</label>
+                            <textarea
+                              rows={4}
+                              value={editIngredients}
+                              onChange={(e) => setEditIngredients(e.target.value)}
+                              className={'w-full p-2.5 border rounded-xl text-xs ' + inputClass}
+                            />
+                          </div>
+                          <div>
+                            <label className={mutedClass + ' text-[11px]'}>שלבי הכנה:</label>
+                            <textarea
+                              rows={3}
+                              value={editSteps}
+                              onChange={(e) => setEditSteps(e.target.value)}
+                              className={'w-full p-2.5 border rounded-xl text-xs ' + inputClass}
+                            />
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingId(null)}
+                              className={
+                                'px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ' +
+                                (darkMode ? 'bg-slate-700 text-slate-200' : 'bg-stone-200 text-stone-700')
                               }
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-red-600/15 hover:bg-red-600 text-red-500 hover:text-white font-semibold text-xs transition-colors cursor-pointer"
-                          >
-                            מחק
-                          </button>
+                            >
+                              ביטול
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => saveEditedRecipe(rec)}
+                              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs cursor-pointer"
+                            >
+                              שמור שינויים
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              );
-            })}
+                      ) : (
+                        <>
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleSelectId(rec.id)}
+                                className="mt-1.5 w-4 h-4 rounded accent-amber-500 cursor-pointer shrink-0"
+                                title="בחר לספר המתכונים"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-black text-sm sm:text-base leading-snug break-words">
+                                  {rec.title}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                  <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 font-bold">
+                                    {rec.category}
+                                  </span>
+                                  <span
+                                    className={
+                                      'text-[11px] px-2.5 py-0.5 rounded-full font-semibold ' +
+                                      (darkMode
+                                        ? 'bg-slate-800 text-slate-300'
+                                        : 'bg-stone-100 text-stone-700')
+                                    }
+                                  >
+                                    {rec.subCategory}
+                                  </span>
+                                  <span className={mutedClass + ' text-[11px] font-semibold'}>
+                                    • {rec.targetServings} מנות
+                                  </span>
+                                  {rec.favorite && showStarredCategory && (
+                                    <button
+                                      type="button"
+                                      onClick={() => togglePerRecipeInRegular(rec.id)}
+                                      className={
+                                        'text-[11px] px-2 py-0.5 rounded-full font-bold border transition cursor-pointer ' +
+                                        (isRecipeShownInRegular(rec)
+                                          ? darkMode
+                                            ? 'bg-sky-950/80 border-sky-700/70 text-sky-300'
+                                            : 'bg-sky-50 border-sky-300 text-sky-800'
+                                          : darkMode
+                                          ? 'bg-amber-950/80 border-amber-600/70 text-amber-300'
+                                          : 'bg-amber-100 border-amber-300 text-amber-900')
+                                      }
+                                    >
+                                      {isRecipeShownInRegular(rec) ? '📌 גם ברגילה' : '⭐ רק בכוכבים'}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => onToggleFavorite(rec.id)}
+                              className="w-9 h-9 rounded-xl flex items-center justify-center text-lg hover:bg-amber-500/10 cursor-pointer shrink-0"
+                              title={rec.favorite ? 'הסר ממועדפים' : 'הוסף למועדפים'}
+                            >
+                              {rec.favorite ? '⭐' : '☆'}
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-stone-500/15">
+                            <input
+                              type="text"
+                              defaultValue={rec.category}
+                              onBlur={(e) =>
+                                onUpdateRecipeCategory(
+                                  rec.id,
+                                  e.target.value.trim() || rec.category,
+                                  rec.subCategory
+                                )
+                              }
+                              className={'w-full px-2.5 py-1.5 border rounded-xl text-[11px] ' + inputClass}
+                              title="שנה קטגוריה"
+                            />
+                            <input
+                              type="text"
+                              defaultValue={rec.subCategory}
+                              onBlur={(e) =>
+                                onUpdateRecipeCategory(
+                                  rec.id,
+                                  rec.category,
+                                  e.target.value.trim() || rec.subCategory
+                                )
+                              }
+                              className={'w-full px-2.5 py-1.5 border rounded-xl text-[11px] ' + inputClass}
+                              title="שנה תת-קטגוריה"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-12 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onLoadRecipeToScaler(rec)}
+                              className="col-span-6 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-xs shadow-xs cursor-pointer transition-all"
+                            >
+                              🍳 השתמש במתכון
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startEditingRecipe(rec)}
+                              className={
+                                'col-span-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ' +
+                                (darkMode
+                                  ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                                  : 'bg-stone-50 border-stone-300 text-stone-700 hover:bg-stone-100')
+                              }
+                            >
+                              עריכה
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (
+                                  typeof window === 'undefined' ||
+                                  window.confirm(
+                                    'האם אתה בטוח שאתה רוצה למחוק את "' + rec.title + '"?'
+                                  )
+                                ) {
+                                  onDeleteRecipe(rec.id);
+                                }
+                              }}
+                              className="col-span-3 py-2 rounded-xl bg-red-600/12 hover:bg-red-600 text-red-600 hover:text-white font-bold text-xs transition-colors cursor-pointer"
+                            >
+                              מחק
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1387,17 +1379,17 @@ export default function RecipeBookVault({
       </section>
 
       {bookOpen && (
-        <section className={'p-6 rounded-2xl shadow-md border space-y-6 ' + surfaceClass}>
+        <section className={'p-4 sm:p-6 rounded-3xl shadow-md border space-y-6 ' + surfaceClass}>
           <div
             style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
             className={
-              'p-6 rounded-2xl border space-y-4 ' +
+              'p-4 sm:p-6 rounded-2xl border space-y-4 ' +
               (darkMode
                 ? 'bg-gradient-to-b from-amber-500/15 to-slate-900 border-amber-500/30'
                 : 'bg-gradient-to-b from-amber-50 to-white border-amber-200')
             }
           >
-            <div className="flex items-center justify-between text-xs font-bold text-amber-500">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-amber-600">
               <span>
                 מהדורת ספר מתכונים • גודל עמוד קבוע ({FIXED_PAGE_CAPACITY_LINES} שורות לעמוד)
               </span>
@@ -1405,7 +1397,7 @@ export default function RecipeBookVault({
             </div>
 
             <div className="text-center space-y-1.5 py-2">
-              <h2 className="text-2xl md:text-3xl font-bold">
+              <h2 className="text-xl sm:text-3xl font-black">
                 {bookTitle.trim() || 'ספר המתכונים שלי'}
               </h2>
               <p className={mutedClass + ' text-xs'}>
@@ -1437,11 +1429,11 @@ export default function RecipeBookVault({
                         <button
                           type="button"
                           onClick={() => scrollToSection(cat.categoryDomId)}
-                          className="font-bold text-sm text-amber-500 hover:underline cursor-pointer text-right"
+                          className="font-bold text-sm text-amber-600 hover:underline cursor-pointer text-right"
                         >
                           {cat.category}
                         </button>
-                        <span className="text-xs font-bold text-amber-500">
+                        <span className="text-xs font-bold text-amber-600">
                           עמוד {cat.categoryPage}
                         </span>
                       </div>
@@ -1497,11 +1489,11 @@ export default function RecipeBookVault({
               גודל עמוד קבוע ({FIXED_PAGE_CAPACITY_LINES} שורות) • גלישה אוטומטית לעמוד הבא וכלל שבר בין מתכונים
             </span>
 
-            <div className="flex items-center gap-2">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={handleCopyBookText}
-                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs cursor-pointer"
+                className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-xs cursor-pointer"
               >
                 {copiedBook ? 'הספר הועתק!' : 'העתק טקסט ספר'}
               </button>
@@ -1523,13 +1515,13 @@ export default function RecipeBookVault({
                   })
                 }
                 className={
-                  'px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer ' +
+                  'px-3.5 py-2.5 rounded-xl text-xs font-bold border cursor-pointer ' +
                   (darkMode
                     ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
                     : 'bg-stone-100 border-stone-200 text-stone-800 hover:bg-stone-200')
                 }
               >
-                הורד קובץ PDF מסודר
+                הורד PDF מסודר
               </button>
             </div>
           </div>
@@ -1558,15 +1550,15 @@ export default function RecipeBookVault({
                       breakAfter: 'page',
                     }}
                     className={
-                      'mx-auto p-6 rounded-2xl border flex flex-col justify-between overflow-hidden ' +
+                      'mx-auto p-4 sm:p-6 rounded-2xl border flex flex-col justify-between overflow-hidden ' +
                       (darkMode
                         ? 'bg-slate-800/40 border-slate-700'
                         : 'bg-stone-50/70 border-stone-300')
                     }
                   >
                     <div className="flex items-center justify-between border-b border-stone-500/20 pb-2 text-xs shrink-0">
-                      <span className="font-bold text-amber-500">עמוד {sheet.pageNumber}</span>
-                      <span className={mutedClass + ' font-mono'}>
+                      <span className="font-bold text-amber-600">עמוד {sheet.pageNumber}</span>
+                      <span className={mutedClass + ' font-mono text-[11px]'}>
                         דף PDF (A4) • {sheet.usedLines}/{sheet.capacity} שורות ({sheet.fillFraction})
                       </span>
                     </div>
@@ -1574,9 +1566,9 @@ export default function RecipeBookVault({
                     {isBannerSheet ? (
                       <div
                         id={sheet.blocks[0].domId}
-                        className="flex-1 flex flex-col items-center justify-center text-center px-6 space-y-4"
+                        className="flex-1 flex flex-col items-center justify-center text-center px-4 sm:px-6 space-y-4"
                       >
-                        <div className="text-xs uppercase tracking-widest font-bold text-amber-500">
+                        <div className="text-xs uppercase tracking-widest font-bold text-amber-600">
                           {sheet.blocks[0].kind === 'category-banner'
                             ? 'קטגוריה ראשית • עמוד ' + sheet.blocks[0].pageNumber
                             : sheet.blocks[0].category + ' • עמוד ' + sheet.blocks[0].pageNumber}
@@ -1584,8 +1576,8 @@ export default function RecipeBookVault({
                         <h3
                           className={
                             sheet.blocks[0].kind === 'category-banner'
-                              ? 'text-4xl md:text-5xl font-extrabold text-amber-500'
-                              : 'text-3xl md:text-4xl font-bold'
+                              ? 'text-3xl sm:text-5xl font-extrabold text-amber-600'
+                              : 'text-2xl sm:text-4xl font-bold'
                           }
                         >
                           {sheet.blocks[0].title}
@@ -1678,7 +1670,8 @@ export default function RecipeBookVault({
                     </div>
                   </div>
                 );
-              })}            </div>
+              })}
+            </div>
           )}
         </section>
       )}

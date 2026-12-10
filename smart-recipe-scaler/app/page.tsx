@@ -240,6 +240,14 @@ export default function Home() {
   const [convertToGrams, setConvertToGrams] = useState<boolean>(false);
   const [tempUnit, setTempUnit] = useState<TempUnit>('C');
   const [showAirFryer, setShowAirFryer] = useState<boolean>(false);
+  const [isCookSettingsOpen, setIsCookSettingsOpen] = useState<boolean>(false);
+
+  const applyCookScaleMultiplier = (val: number) => {
+    if (!Number.isFinite(val) || val <= 0) return;
+    setScaleFactor(val);
+    setCustomScale(String(val));
+    setTargetServings(Math.max(1, Math.round(originalServings * val)));
+  };
 
   // המרת יחידות גלובלית ולכל שורה
   const [globalUnit, setGlobalUnit] = useState<ConversionUnit>('original');
@@ -1330,20 +1338,20 @@ export default function Home() {
       }
     >
       <div className="max-w-7xl mx-auto space-y-3.5 sm:space-y-4 min-w-0">
-        {/* סרגל ניווט עליון */}
-        <header className={'flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-5 py-3.5 sm:py-4 rounded-3xl border ' + cardClass}>
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-orange-500 via-amber-500 to-rose-500 text-white flex items-center justify-center text-xl sm:text-2xl shadow-md shadow-orange-500/25 shrink-0">
+        {/* סרגל ניווט עליון מותאם לנייד, טאבלט ומחשב */}
+        <header className={'flex flex-wrap items-center justify-between gap-2 px-3.5 sm:px-5 py-3 sm:py-3.5 rounded-3xl border ' + cardClass}>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-orange-500 via-amber-500 to-rose-500 text-white flex items-center justify-center text-lg sm:text-2xl shadow-md shadow-orange-500/25 shrink-0">
               👨‍🍳
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <h1 className={'text-base sm:text-lg font-black tracking-tight truncate ' + labelTitleClass}>
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <h1 className={'text-sm sm:text-lg font-black tracking-tight truncate ' + labelTitleClass}>
                   ממיר ומנהל מתכונים חכם
                 </h1>
                 <span
                   className={
-                    'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-extrabold border ' +
+                    'hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold border shrink-0 ' +
                     (darkMode
                       ? 'bg-slate-800 text-slate-300 border-slate-700'
                       : 'bg-stone-100 text-stone-700 border-stone-300')
@@ -1355,7 +1363,7 @@ export default function Home() {
                 <span
                   title={isOnline ? 'מחובר לאינטרנט — הנתונים מסונכרנים' : 'אין חיבור לאינטרנט — לא מסונכרן'}
                   className={
-                    'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold border ' +
+                    'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold border shrink-0 ' +
                     (isOnline
                       ? darkMode
                         ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700/60'
@@ -1366,33 +1374,36 @@ export default function Home() {
                   }
                 >
                   <span className={'w-1.5 h-1.5 rounded-full ' + (isOnline ? 'bg-emerald-500' : 'bg-red-500')} />
-                  <span>{isOnline ? 'מסונכרן (מחובר לאינטרנט)' : 'לא מסונכרן (אין אינטרנט)'}</span>
+                  <span className="sm:hidden">{isOnline ? 'מסונכרן' : 'אופליין'}</span>
+                  <span className="hidden sm:inline">{isOnline ? 'מסונכרן (מחובר לאינטרנט)' : 'לא מסונכרן (אין אינטרנט)'}</span>
                 </span>
               </div>
-              <p className={'text-xs hidden md:block ' + mutedTextClass}>
+              <p className={'text-xs hidden lg:block ' + mutedTextClass}>
                 התאמת כמויות חכמה, עקיפת חסימות קישורים, חילוץ כלים אוטומטי וספר מתכונים אישי
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setCookingMode(false);
-                setAppScreen('home');
-              }}
-              className={
-                'px-3 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1.5 cursor-pointer ' +
-                (appScreen === 'home'
-                  ? 'bg-orange-500 text-white border-orange-500 shadow-sm'
-                  : darkMode
-                  ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
-                  : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
-              }
-            >
-              🏠 מסך פתיחה
-            </button>
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {appScreen !== 'home' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCookingMode(false);
+                  setAppScreen('home');
+                }}
+                className={
+                  'px-2.5 sm:px-3 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1 cursor-pointer ' +
+                  (darkMode
+                    ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
+                    : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
+                }
+              >
+                <span>🏠</span>
+                <span className="hidden sm:inline">מסך פתיחה</span>
+                <span className="sm:hidden">ראשי</span>
+              </button>
+            )}
 
             {appScreen === 'cook' && (
               <button
@@ -1712,12 +1723,57 @@ export default function Home() {
                 onAddCustomTimer={handleAddCustomTimer}
               />
             )}
+          {/* סרגל ייבוא מהיר לנייד וטאבלט (מחוץ למצב בישול) */}
+          {!cookingMode && activeExtractor === 'none' && (
+            <div
+              data-testid="quick-mobile-import-bar"
+              className={'p-2.5 sm:p-3 rounded-2xl border flex flex-wrap items-center justify-between gap-2 ' + cardClass}
+            >
+              <span className={'text-xs font-black ' + (darkMode ? 'text-orange-400' : 'text-orange-700')}>
+                ✨ ייבוא מהיר:
+              </span>
+              <div className="grid grid-cols-3 sm:flex items-center gap-1.5 flex-1 sm:flex-initial">
+                <button
+                  type="button"
+                  onClick={() => openSmartExtractor('url', true)}
+                  className="px-2.5 sm:px-3 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-[11px] sm:text-xs font-extrabold shadow-xs text-center cursor-pointer transition-all"
+                >
+                  🔗 קישור
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openSmartExtractor('image', true)}
+                  className={
+                    'px-2.5 sm:px-3 py-2 rounded-xl text-[11px] sm:text-xs font-bold border text-center cursor-pointer transition-all ' +
+                    (darkMode
+                      ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
+                      : 'bg-stone-50 border-stone-200 hover:bg-orange-50 hover:border-orange-300 text-stone-800')
+                  }
+                >
+                  📷 תמונה
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openSmartExtractor('text', true)}
+                  className={
+                    'px-2.5 sm:px-3 py-2 rounded-xl text-[11px] sm:text-xs font-bold border text-center cursor-pointer transition-all ' +
+                    (darkMode
+                      ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
+                      : 'bg-stone-50 border-stone-200 hover:bg-orange-50 hover:border-orange-300 text-stone-800')
+                  }
+                >
+                  📝 טקסט
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* בורר תצוגה אוטומטי לטלפון נייד (מופיע רק בנייד מחוץ למצב בישול) */}
         {deviceType === 'mobile' && !cookingMode && (
           <div className={'grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl border ' + cardClass}>
             <button
               type="button"
-              onClick={() => setAppScreen('vault')}
+              onClick={() => setMobilePane('both')}
               className={
                 'py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ' +
                 (mobilePane === 'both'
@@ -2554,6 +2610,271 @@ export default function Home() {
             ✕
           </button>
         </div>
+      )}
+
+      {/* אייקון מרחף להגדרות מתכון (מופיע אך ורק במסך הבישול) */}
+      {appScreen === 'cook' && (
+        <>
+          <button
+            type="button"
+            onClick={() => setIsCookSettingsOpen((prev) => !prev)}
+            aria-label="הגדרות מתכון וכמויות"
+            className={
+              'fixed bottom-5 left-4 sm:bottom-6 sm:left-6 z-40 px-4 py-3 rounded-full bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-orange-500/35 ring-2 flex items-center gap-2 transition-all active:scale-95 cursor-pointer ' +
+              (darkMode ? 'ring-slate-900' : 'ring-white')
+            }
+          >
+            <span className="text-base leading-none">⚙️</span>
+            <span>הגדרות</span>
+            {(scaleFactor !== 1 || dietMode !== 'none' || convertToGrams || measureSystem !== 'metric' || tempUnit !== 'C' || showAirFryer) && (
+              <span className="px-1.5 py-0.5 rounded-full bg-white/25 text-[10px] font-black">
+                {scaleFactor !== 1 ? 'x' + scaleFactor : 'פעיל'}
+              </span>
+            )}
+          </button>
+
+          {isCookSettingsOpen && (
+            <div
+              dir="rtl"
+              onClick={() => setIsCookSettingsOpen(false)}
+              className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-2.5 sm:p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={
+                  'w-full max-w-2xl max-h-[88vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border shadow-2xl space-y-4 ' +
+                  (darkMode
+                    ? 'bg-slate-900 border-slate-700 text-slate-100'
+                    : 'bg-white border-stone-200 text-stone-900')
+                }
+              >
+                {/* כותרת חלונית ההגדרות המרחפת */}
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-stone-500/15">
+                  <div className="flex items-center gap-2">
+                    <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-white flex items-center justify-center text-base shadow-xs">
+                      ⚙️
+                    </span>
+                    <div>
+                      <h3 className="text-sm sm:text-base font-black">הגדרות מתכון וכמויות</h3>
+                      <p className={'text-[11px] ' + mutedTextClass}>
+                        השינויים חלים מיד על המצרכים ושלבי ההכנה
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyCookScaleMultiplier(1);
+                        setDietMode('none');
+                        setMeasureSystem('metric');
+                        setConvertToGrams(false);
+                        setTempUnit('C');
+                        setShowAirFryer(false);
+                      }}
+                      className={
+                        'px-2.5 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer ' +
+                        (darkMode
+                          ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                          : 'bg-stone-100 border-stone-300 text-stone-700 hover:bg-stone-200')
+                      }
+                    >
+                      אפס הכל
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsCookSettingsOpen(false)}
+                      aria-label="סגור הגדרות"
+                      className={
+                        'w-8 h-8 rounded-xl border font-black text-xs flex items-center justify-center cursor-pointer ' +
+                        (darkMode
+                          ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                          : 'bg-stone-100 border-stone-300 text-stone-700 hover:bg-stone-200')
+                      }
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+
+                {/* רשת 4 כרטיסי השליטה (מותאם לטלפון, טאבלט ומחשב) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* 1. מכפיל כמויות */}
+                  <div
+                    className={
+                      'p-3.5 rounded-2xl border space-y-2.5 ' +
+                      (darkMode ? 'bg-slate-800/70 border-slate-700' : 'bg-stone-50/90 border-stone-200/90')
+                    }
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-lg bg-orange-500/15 text-orange-600 flex items-center justify-center text-sm">
+                        ⚖️
+                      </span>
+                      <span className="text-xs font-black">מכפיל כמויות</span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[0.5, 1, 1.5, 2, 3].map((mult) => {
+                        const isActive = Math.abs(scaleFactor - mult) < 0.001;
+                        return (
+                          <button
+                            key={mult}
+                            type="button"
+                            onClick={() => applyCookScaleMultiplier(mult)}
+                            className={
+                              'px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ' +
+                              (isActive
+                                ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white border-orange-500 shadow-xs'
+                                : darkMode
+                                ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-700'
+                                : 'bg-white border-stone-300 text-stone-800 hover:bg-orange-50')
+                            }
+                          >
+                            x{mult}
+                          </button>
+                        );
+                      })}
+
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0.1"
+                        max="50"
+                        value={customScale}
+                        onChange={(e) => {
+                          setCustomScale(e.target.value);
+                          const parsed = parseFloat(e.target.value);
+                          if (Number.isFinite(parsed) && parsed > 0) {
+                            setScaleFactor(parsed);
+    setTargetServings(Math.max(1, Math.round(originalServings * val)));
+                          }
+                        }}
+                        aria-label="מכפיל מותאם אישית"
+                        className={'w-16 px-2 py-1.5 rounded-xl border text-xs font-extrabold text-center ' + inputClass}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2. התאמה תזונתית */}
+                  <div
+                    className={
+                      'p-3.5 rounded-2xl border space-y-2.5 ' +
+                      (darkMode ? 'bg-slate-800/70 border-slate-700' : 'bg-stone-50/90 border-stone-200/90')
+                    }
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-600 flex items-center justify-center text-sm">
+                        🌱
+                      </span>
+                      <span className="text-xs font-black">התאמה תזונתית</span>
+                    </div>
+
+                    <select
+                      value={dietMode}
+                      onChange={(e) => setDietMode(e.target.value as DietMode)}
+                      className={'w-full px-3 py-2 rounded-xl border text-xs font-bold ' + inputClass}
+                    >
+                    <option value="none">רגיל (ללא שינוי)</option>
+                    <option value="vegan">טבעוני (ללא ביצים וחלב)</option>
+                    <option value="gluten-free">ללא גלוטן</option>
+                    <option value="dairy-free">ללא לקטוז / חלב</option>
+                    </select>
+                  </div>
+
+                  {/* 3. מידות ומשקל */}
+                  <div
+                    className={
+                      'p-3.5 rounded-2xl border space-y-2.5 ' +
+                      (darkMode ? 'bg-slate-800/70 border-slate-700' : 'bg-stone-50/90 border-stone-200/90')
+                    }
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-lg bg-sky-500/15 text-sky-600 flex items-center justify-center text-sm">
+                        📏
+                      </span>
+                      <span className="text-xs font-black">מידות ומשקל</span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={measureSystem}
+                        onChange={(e) => setMeasureSystem(e.target.value as MeasureSystem)}
+                        className={'flex-1 px-2.5 py-2 rounded-xl border text-xs font-bold ' + inputClass}
+                      >
+                        <option value="metric">מטרי (גרם/מ&quot;ל/כוס)</option>
+                        <option value="us">אמריקאי (cup / oz)</option>
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() => setConvertToGrams((prev) => !prev)}
+                        className={
+                          'px-3 py-2 rounded-xl text-xs font-extrabold border transition-all shrink-0 cursor-pointer ' +
+                          (convertToGrams
+                            ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white border-orange-500 shadow-xs'
+                            : darkMode
+                            ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-700'
+                            : 'bg-white border-stone-300 text-stone-800 hover:bg-orange-50')
+                        }
+                      >
+                        כוסות→גרם
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 4. תנור ואייר-פריי */}
+                  <div
+                    className={
+                      'p-3.5 rounded-2xl border space-y-2.5 ' +
+                      (darkMode ? 'bg-slate-800/70 border-slate-700' : 'bg-stone-50/90 border-stone-200/90')
+                    }
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-lg bg-rose-500/15 text-rose-600 flex items-center justify-center text-sm">
+                        🌡️
+                      </span>
+                      <span className="text-xs font-black">תנור ואייר-פריי</span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setTempUnit((prev) => (prev === 'C' ? 'F' : 'C'))}
+                        className={
+                          'px-2.5 py-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ' +
+                          (tempUnit === 'F'
+                            ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white border-orange-500 shadow-xs'
+                            : darkMode
+                            ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-700'
+                            : 'bg-white border-stone-300 text-stone-800 hover:bg-stone-100')
+                        }
+                      >
+                        {tempUnit === 'C' ? 'C° צלזיוס' : 'F° פרנהייט'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowAirFryer((prev) => !prev)}
+                        className={
+                          'px-2.5 py-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ' +
+                          (showAirFryer
+                            ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white border-orange-500 shadow-xs'
+                            : darkMode
+                            ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-700'
+                            : 'bg-white border-stone-300 text-stone-800 hover:bg-stone-100')
+                        }
+                      >
+                        🌪️ {showAirFryer ? 'אייר-פריי פעיל' : 'הצג אייר-פריי'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
     </main>
