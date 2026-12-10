@@ -411,12 +411,17 @@ export function extractPrepChecklist(steps: string[], ingredients: string[]): Pr
   const tasks: PrepTaskItem[] = [];
   const seen = new Set<string>();
 
+  const ACTIVE_COOKING_CLAUSE_RE =
+    /(?:להקציף|מקציפים|לערבב|מערבבים|לאפות|אופים|לטגן|מטגנים|לבשל|מבשלים|להרתיח\s+(?:ה?רוטב|ה?תערובת|ה?מרק)|מרתיחים|לשפוך|שופכים|לצקת|יוצקים|לקפל|מקפלים|ללוש|לשים|לרדד|מרדדים|להוסיף|מוסיפים|להפוך|הופכים|להגיש|מגישים|\d+\s*(?:[-–]\s*\d+\s*)?(?:דקות|דקה|שעות|שעה)|עד\s+להזהבה|עד\s+ש|אש\s+(?:נמוכה|בינונית|גבוהה))/i;
+
   const addTask = (category: PrepTaskItem['category'], rawText: string) => {
     const clean = rawText
       .replace(/^(?:יש\s+)?/, '')
       .replace(/[,.;:]+$/, '')
       .trim();
     if (clean.length < 5) return;
+    if (ACTIVE_COOKING_CLAUSE_RE.test(clean)) return;
+
     const normKey = clean.toLowerCase();
     if (!seen.has(normKey)) {
       seen.add(normKey);
@@ -429,13 +434,18 @@ export function extractPrepChecklist(steps: string[], ingredients: string[]): Pr
   };
 
   for (const step of steps) {
+    if (step.trim().startsWith('### ')) continue;
+
     const clauses = step
       .split(/[,.;]|\b(?:ואז|ולאחר\s+מכן|במקביל)\b/)
       .map((c) => c.trim())
       .filter(Boolean);
 
     for (const clause of clauses) {
-      if (/(?:לחמם|מחממים|להדליק)\s+(?:מראש\s+)?(?:תנור|מחבת|סיר|פלנצ'ה|גריל)/i.test(clause)) {
+      if (ACTIVE_COOKING_CLAUSE_RE.test(clause)) continue;
+
+      // חימום מוקדם מיועד אך ורק לתנור, גריל או פלנצ'ה (לא חימום מחבת/סיר עם שמן לטיגון)
+      if (/(?:לחמם|מחממים|להדליק)\s+(?:מראש\s+)?(?:את\s+)?(?:ה?תנור|ה?גריל|ה?פלנצ'ה)/i.test(clause)) {
         addTask('חימום מוקדם', clause);
         continue;
       }
@@ -455,7 +465,7 @@ export function extractPrepChecklist(steps: string[], ingredients: string[]): Pr
       }
 
       if (
-        /(?:לרפד\s+תבנית|לשמן\s+תבנית|להקציף|להפריד\s+ביצים|להמיס\s+(?:חמאה|שוקולד))/i.test(
+        /(?:לרפד\s+תבנית|לשמן\s+תבנית|להפריד\s+ביצים|להמיס\s+(?:חמאה|שוקולד))/i.test(
           clause
         )
       ) {

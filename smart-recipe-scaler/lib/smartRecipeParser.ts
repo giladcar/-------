@@ -64,6 +64,26 @@ export function cleanOcrNoise(rawText: string): string {
   return lines.join('\n');
 }
 
+function splitCombinedIngredientLines(items: string[]): string[] {
+  const result: string[] = [];
+  const startQtyRe = new RegExp('^(?:' + NUMBER_WORDS + '|' + UNIT_WORDS + ')(?:\\s|$)', 'i');
+
+  for (const item of items) {
+    if (item.includes(',')) {
+      const parts = item
+        .split(/\s*,\s*/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parts.length >= 2 && parts.every((p) => startQtyRe.test(p) && p.length >= 4)) {
+        result.push(...parts);
+        continue;
+      }
+    }
+    result.push(item);
+  }
+  return result;
+}
+
 function isEquipmentSpecLine(line: string): boolean {
   const clean = line.replace(/^[•*\-–—\d.)]+\s*/, '').trim();
   if (!clean || clean.length > 120) return false;
@@ -443,6 +463,18 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     if (!equipment.some((existing) => existing === eq || existing.startsWith(eq + ' '))) {
       equipment.push(eq);
     }
+  }
+
+  ingredients = splitCombinedIngredientLines(ingredients);
+
+  // הסרת כותרת משנה אם היא זהה לכותרת הראשית של המתכון
+  const normMainTitle = title.replace(/^["'״׳]+|["'״׳]+$/g, '').trim();
+  if (normMainTitle) {
+    steps = steps.filter((line) => {
+      if (!line.startsWith('### ')) return true;
+      const hText = line.replace(/^###\s+/, '').trim();
+      return hText !== normMainTitle;
+    });
   }
 
   return {

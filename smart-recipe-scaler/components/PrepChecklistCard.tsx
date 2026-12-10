@@ -17,7 +17,7 @@ const CATEGORY_ICONS: Record<PrepTaskItem['category'], string> = {
 };
 
 const ACTIVE_COOKING_STEP_RE =
-  /(?:להקציף|מקציפים|לערבב|מערבבים|לאפות|אופים|לטגן|מטגנים|לבשל|מבשלים|להרתיח|מרתיחים|לשפוך|שופכים|לצקת|יוצקים|לקפל|מקפלים|ללוש|לשים|לרדד|מרדדים|בקערת\s+מיקסר|בלון\s+הקצפה|מהירות\s+גבוהה|עד\s+שהתערובת|כוס\s+מידה)/i;
+  /(?:להקציף|מקציפים|לערבב|מערבבים|לאפות|אופים|לטגן|מטגנים|לבשל|מבשלים|להרתיח|מרתיחים|לשפוך|שופכים|לצקת|יוצקים|לקפל|מקפלים|ללוש|לשים|לרדד|מרדדים|בקערת\s+מיקסר|בלון\s+הקצפה|מהירות\s+גבוהה|עד\s+שהתערובת|כוס\s+מידה|מחממים\s+(?:מחבת|סיר)|\d+\s*(?:[-–]\s*\d+\s*)?דקות|עד\s+להזהבה|אש\s+(?:נמוכה|בינונית|גבוהה))/i;
 
 export default function PrepChecklistCard({
   steps,
@@ -25,7 +25,7 @@ export default function PrepChecklistCard({
   darkMode,
 }: PrepChecklistCardProps) {
   const prepTasks = useMemo(
-    () => extractPrepChecklist(steps, ingredients).filter((task) => task.category === 'חימום מוקדם' || !ACTIVE_COOKING_STEP_RE.test(task.text)),
+    () => extractPrepChecklist(steps, ingredients).filter((task) => !ACTIVE_COOKING_STEP_RE.test(task.text)),
     [steps, ingredients]
   );
 
