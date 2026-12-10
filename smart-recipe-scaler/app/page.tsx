@@ -2625,7 +2625,7 @@ export default function Home() {
             }
           >
             <span className="text-base leading-none">⚙️</span>
-            <span>הגדרות</span>
+            <span>הגדרות ופעולות</span>
             {(scaleFactor !== 1 || dietMode !== 'none' || convertToGrams || measureSystem !== 'metric' || tempUnit !== 'C' || showAirFryer) && (
               <span className="px-1.5 py-0.5 rounded-full bg-white/25 text-[10px] font-black">
                 {scaleFactor !== 1 ? 'x' + scaleFactor : 'פעיל'}
@@ -2699,7 +2699,19 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* רשת 4 כרטיסי השליטה (מותאם לטלפון, טאבלט ומחשב) */}
+                {/* פעולות מהירות למתכון */}
+<div className={'p-3 rounded-2xl border space-y-2 '+(darkMode?'bg-slate-800/70 border-slate-700':'bg-amber-50/60 border-amber-200/80')}>
+<div className='flex items-center justify-between'>
+<span className='text-xs font-black'>⚡ פעולות מהירות למתכון</span>
+<button type='button' onClick={()=>{setIsCookSettingsOpen(false);setIsGroceryOpen(true);}} className={'px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer '+(darkMode?'bg-slate-900 border-slate-700 text-amber-300 hover:bg-slate-700':'bg-white border-stone-300 text-stone-800 hover:bg-stone-100')}>🛒 רשימת קניות ({groceryRecipes.length})</button>
+</div>
+<div className='grid grid-cols-3 gap-2'>
+<button type='button' disabled={hasRecipeContent===false} onClick={()=>{handleAddCurrentToGrocery();setIsCookSettingsOpen(false);}} className='py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer text-center'>+ לקניות</button>
+<button type='button' disabled={hasRecipeContent===false} onClick={handleShareWhatsApp} className='py-2 px-2 rounded-xl bg-green-600 hover:bg-green-700 disabled:opacity-40 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer text-center'>וואטסאפ</button>
+<button type='button' disabled={hasRecipeContent===false} onClick={handleCopyRecipe} className={'py-2 px-2 rounded-xl border disabled:opacity-40 text-xs font-extrabold transition-colors cursor-pointer text-center '+inputClass}>{copySuccess?'✓ הועתק':'📋 העתק'}</button>
+</div>
+</div>
+{/* רשת 4 כרטיסי השליטה (מותאם לטלפון, טאבלט ומחשב) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* 1. מכפיל כמויות */}
                   <div
@@ -2748,7 +2760,7 @@ export default function Home() {
                           const parsed = parseFloat(e.target.value);
                           if (Number.isFinite(parsed) && parsed > 0) {
                             setScaleFactor(parsed);
-    setTargetServings(Math.max(1, Math.round(originalServings * val)));
+    setTargetServings(Math.max(1, Math.round(originalServings * parsed)));
                           }
                         }}
                         aria-label="מכפיל מותאם אישית"
