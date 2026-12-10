@@ -773,6 +773,23 @@ export default function Home() {
   // עיבוד מצרכים מותאמים + המרת יחידות
   const parsedIngredients = useMemo(() => {
     return liveParsed.ingredients.map((line, idx) => {
+      if (line.trim().startsWith('### ')) {
+        const headingTitle = line.trim().replace(/^###\s+/, '').trim();
+        return {
+          originalLine: line,
+          amount: null,
+          unit: null,
+          ingredientName: headingTitle,
+          scaledAmount: null,
+          gramsEquivalent: null,
+          substitutionNote: null,
+          isOptional: false,
+          displayText: headingTitle,
+          effectiveUnit: 'original' as ConversionUnit,
+          finalDisplayText: headingTitle,
+          isGroupHeading: true,
+        };
+      }
       const scaled = parseAndScaleLine(line, scaleFactor, dietMode, convertToGrams, measureSystem);
       const targetUnit: ConversionUnit = lineUnits[idx] || globalUnit;
       let finalDisplay = scaled.displayText;
@@ -794,6 +811,7 @@ export default function Home() {
         ...scaled,
         effectiveUnit: targetUnit,
         finalDisplayText: finalDisplay,
+        isGroupHeading: false,
       };
     });
   }, [liveParsed.ingredients, scaleFactor, dietMode, convertToGrams, measureSystem, globalUnit, lineUnits]);
@@ -1304,7 +1322,7 @@ export default function Home() {
   };
 
   const hasUnitOverrides = Object.values(lineUnits).some((u) => u !== 'original');
-  const hasRecipeContent = parsedIngredients.length > 0 || processedSteps.length > 0;
+  const hasRecipeContent = parsedIngredients.filter((i) => !i.isGroupHeading).length > 0 || processedSteps.length > 0;
 
   // התאמת רשתות אוטומטית לפי סוג המכשיר
   const controlsGridClass =
@@ -1824,7 +1842,7 @@ export default function Home() {
                   : 'text-stone-700 hover:bg-stone-100')
               }
             >
-              🍽️ מתכון ({parsedIngredients.length})
+              🍽️ מתכון ({parsedIngredients.filter((i) => !i.isGroupHeading).length})
             </button>
           </div>
         )}
@@ -1921,7 +1939,7 @@ export default function Home() {
                   <span>🔍 זוהה אוטומטית:</span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="px-2 py-0.5 rounded-md bg-orange-500/15 text-orange-700 font-extrabold">
-                      {parsedIngredients.length} מצרכים
+                      {parsedIngredients.filter((i) => !i.isGroupHeading).length} מצרכים
                     </span>
                     <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-800 font-extrabold">
                       {equipmentList.length} כלים
@@ -2067,7 +2085,7 @@ export default function Home() {
                   </div>
 
                   {/* סרגל המרת יחידות גלובלי */}
-                  {parsedIngredients.length > 0 && (
+                  {parsedIngredients.filter((i) => !i.isGroupHeading).length > 0 && (
                     <GlobalUnitBar
                       globalUnit={globalUnit}
                       onChangeGlobalUnit={(u) => {
@@ -2084,7 +2102,7 @@ export default function Home() {
                   )}
 
                   {/* 1. מצרכים מותאמים */}
-                  {parsedIngredients.length > 0 && (
+                  {parsedIngredients.filter((i) => !i.isGroupHeading).length > 0 && (
                     <div className="space-y-2">
                       <h3
                         className={
@@ -2098,6 +2116,20 @@ export default function Home() {
                       <ul className="space-y-1.5">
                         {parsedIngredients.map((item, idx) => {
                           const key = 'ing-' + idx;
+                          if (item.isGroupHeading) {
+                            return (
+                              <li
+                                key={key}
+                                className={
+                                  'px-3.5 py-2 rounded-xl border-r-4 border-orange-500 font-extrabold text-xs sm:text-sm flex items-center gap-2 mt-2 ' +
+                                  (darkMode ? 'bg-slate-800 text-orange-300' : 'bg-orange-100/80 text-orange-950')
+                                }
+                              >
+                                <span>📌</span>
+                                <span>{item.finalDisplayText}</span>
+                              </li>
+                            );
+                          }
                           const isChecked = !!checkedItems[key];
                           const hasMeasure = item.scaledAmount !== null;
                           const effectiveUnit = item.effectiveUnit;
@@ -2183,7 +2215,7 @@ export default function Home() {
                   <div className="pt-1">
                     <PrepChecklistCard
                       steps={processedSteps.filter((s) => s.kind === 'step').map((s) => s.text)}
-                      ingredients={parsedIngredients.map((i) => i.finalDisplayText)}
+                      ingredients={parsedIngredients.filter((i) => !i.isGroupHeading).map((i) => i.finalDisplayText)}
                       darkMode={darkMode}
                     />
                   </div>

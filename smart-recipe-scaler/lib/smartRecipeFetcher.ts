@@ -214,7 +214,8 @@ function isolateMainRecipeHtml(html: string): string {
     .replace(/<nav[\s\S]*?<\/nav>/gi, '\n')
     .replace(/<header[\s\S]*?<\/header>/gi, '\n')
     .replace(/<footer[\s\S]*?<\/footer>/gi, '\n')
-    .replace(/<aside[\s\S]*?<\/aside>/gi, '\n');
+    .replace(/<aside[\s\S]*?<\/aside>/gi, '\n')
+    .replace(/<button[\s\S]*?<\/button>/gi, '\n');
 
   const articleMatch = withoutChrome.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
   if (articleMatch && articleMatch[1].length > 300) {
@@ -230,7 +231,15 @@ function isolateMainRecipeHtml(html: string): string {
 }
 
 function htmlToCleanText(html: string): string {
-  const focusedHtml = isolateMainRecipeHtml(html);
+  const focusedHtml = isolateMainRecipeHtml(html)
+    .replace(/<h[2-4][^>]*>([\s\S]*?)<\/h[2-4]>/gi, (_, inner) => {
+      const txt = decodeHtmlEntities(inner);
+      if (!txt || txt.length < 3 || txt.length > 85) return '\n';
+      if (/^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|אופן ההכנה|שלבי הכנה|הוראות הכנה|הערות|טיפים|תגובות|השאירו תגובה|מתכונים נוספים)\s*:?$/i.test(txt)) {
+        return '\n' + txt + '\n';
+      }
+      return '\n### ' + txt + '\n';
+    });
   return focusedHtml
     .replace(/<\/(p|div|li|h1|h2|h3|h4|br|tr)>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')

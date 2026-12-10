@@ -72,6 +72,7 @@ export function cleanOcrNoise(rawText: string): string {
         .replace(/טיימר\s*פועל\s*:?\s*(?:\d{1,2}:\d{2}|\d{2})?/gi, ' ')
         .replace(/\b\d{1,2}:\d{2}\b/g, ' ')
         .replace(/^00\s+(?=[א-ת])/g, '')
+        .replace(/^(?:###\s*)?(?:טיימר\s*)?פועל\s*:?\s*(?:\d{1,2}:\d{2}|\d{2})?$/gi, '')
         .replace(/\b\d{1,3}%\b/g, ' ')
         .replace(/[|¦~_=^<>«»●▪▫■□◆◇★☆♦♣♠♥❤🙈😍😋🤤👌👍🙏🔥✨\\]/g, ' ')
         .replace(/([א-ת]{2,})7(?=\s|$|[.,])/g, '$1')
@@ -439,6 +440,7 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
 
   const standaloneTools: string[] = [...explicitEquipment];
   ingredients = ingredients.filter((ing) => {
+    if (ing.startsWith('### ')) return true;
     const cleanIng = ing.replace(/^[•*\-–—]+\s*/, '').trim();
     if (STANDALONE_EQUIPMENT_RE.test(cleanIng) || isEquipmentSpecLine(cleanIng)) {
       const formattedTool = /^\d{2}\s*[*xX×]\s*\d{2}/.test(cleanIng) ? 'תבנית ' + cleanIng : cleanIng;
@@ -512,7 +514,11 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     }
   }
 
-  ingredients = splitCombinedIngredientLines(ingredients);
+  ingredients = splitCombinedIngredientLines(ingredients).filter((item, idx, arr) => {
+    if (!item.startsWith('### ')) return true;
+    const next = arr[idx + 1];
+    return Boolean(next && !next.startsWith('### '));
+  });
 
   // הסרת כותרת משנה אם היא זהה לכותרת הראשית של המתכון
   const normMainTitle = title.replace(/^["'״׳]+|["'״׳]+$/g, '').trim();

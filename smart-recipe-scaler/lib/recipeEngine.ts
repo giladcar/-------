@@ -624,14 +624,19 @@ export function extractRecipeTitleFromText(rawText: string): string {
 }
 
 export function stripTimerUiArtifacts(text: string): string {
-  return text
-    .replace(/(?:⏱️?\s*)?(?:הפעל|השהה|אפס|סגור)?\s*טיימר\s*(?:\([^)]*\))?\s*(?:טיימר\s*פועל\s*:?\s*(?:\d{1,2}:\d{2}|\d{2})?)?/gi, ' ')
+  const cleaned = text
+    .replace(/(?:⏱️?\s*)?(?:הפעל|השהה|אפס|סגור)\s*טיימר(?:\s*\([^)]*\))?(?:\s*\|?\s*טיימר\s*פועל\s*:?\s*(?:\d{1,2}:\d{2}|\d{2})?)?/gi, ' ')
     .replace(/טיימר\s*פועל\s*:?\s*(?:\d{1,2}:\d{2}|\d{2})?/gi, ' ')
-    .replace(/תזכורת\s*:\s*\d+\s*דק['׳]?\s*לפני/gi, ' ')
+    .replace(/תזכורת\s*:\s*\d+\s*דק['׳’]?\s*לפני/gi, ' ')
+    .replace(/^(?:###\s*)?(?:טיימר\s*)?פועל\s*:?\s*(?:\d{1,2}:\d{2}|\d{2})?$/gi, '')
     .replace(/^(?:\d{1,2}:\d{2}|00)\s+(?=[א-ת])/g, '')
     .replace(/\s+(?:\d{1,2}:\d{2}|00)\s*$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+  if (/^(?:###\s*)?(?:פועל|טיימר|הפעל|00)$/i.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
 }
 
 export function splitStepHeadingAndBody(line: string): { heading: string | null; body: string } {
@@ -675,9 +680,13 @@ export function splitStepHeadingAndBody(line: string): { heading: string | null;
       withoutStepNum
     );
   const looksLikeSubRecipeTitle =
-    /^(?:מתכון\s+(?:ל|ראשון|שני|שלישי|\d+)|גרסה\s+|אפשרות\s+|חלק\s+|שיטה\s+)/i.test(
+    /^(?:מתכון\s+(?:ל|ראשון|שני|שלישי|\d+)|גרסה\s+|אפשרות\s+|חלק\s+|שיטה\s+|לביבות\s+|קציצות\s+|עוגת\s+|עוגיות\s+|מאפינס\s+|פנקייק|רוטב\s+|מילוי\s+|ציפוי\s+|בצק\s+)/i.test(
       withoutStepNum
-    );
+    ) ||
+    (!withoutStepNum.endsWith('.') &&
+      withoutStepNum.length >= 10 &&
+      withoutStepNum.length <= 75 &&
+      /(?:טבעוני|ללא\s+גלוטן|ללא\s+סוכר|אפוי|מטוגנ|קלאסי|גרסת|בגרסה)/i.test(withoutStepNum));
 
   if (
     !hasActiveCookingAction &&
@@ -736,6 +745,9 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     'חצי',
     'רבע',
     'שליש',
+    'שני',
+    'שתי',
+    'קמצוץ',
     'pinch',
     'cloves?',
     'cans?',
@@ -748,18 +760,31 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
   const actionVerbRegex =
     /(?:^|\s)(?:מחממים|מערבבים|מוסיפים|אופים|מבשלים|מטגנים|מקציפים|חותכים|קוצצים|מקררים|מכניסים|יוצקים|לשים|מרדדים|מתבלים|מגישים|טורפים|מקפלים|משמנים|מניחים|מורחים|מסדרים|ממיסים|מעבירים|מרתיחים|מכסים|מסננים|שוטפים|יוצרים|מרפדים|מרססים|מברישים|הופכים|preheat|mix|stir|add|bake|boil|fry|whisk|chop|slice|cool|pour|knead|simmer)(?=\s|[.,!?;:]|$)/i;
 
+  const isIngredientCandidate = (txt: string): boolean => {
+    const clean = txt.replace(/^###\s+/, '').trim();
+    if (!clean || clean.length > 95) return false;
+    const withoutParens = clean.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!startsWithAmountOrUnit.test(withoutParens)) return false;
+    return !actionVerbRegex.test(withoutParens);
+  };
+
   const pushStepWithHeadingCheck = (stepCandidate: string) => {
-    const split = splitStepHeadingAndBody(stepCandidate);
+    const cleanedCandidate = stripTimerUiArtifacts(stepCandidate);
+    if (!cleanedCandidate) return;
+    const split = splitStepHeadingAndBody(cleanedCandidate);
     if (split.heading) {
-      steps.push('### ' + split.heading);
+      const cleanH = stripTimerUiArtifacts(split.heading);
+      if (cleanH) steps.push('### ' + cleanH);
     }
     if (split.body) {
-      steps.push(split.body);
+      const cleanB = stripTimerUiArtifacts(split.body);
+      if (cleanB) steps.push(cleanB);
     }
   };
 
-  for (const rawLine of lines) {
-    if (fluffPatterns.test(rawLine)) continue;
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = stripTimerUiArtifacts(lines[i]);
+    if (!rawLine || fluffPatterns.test(rawLine)) continue;
 
     if (/^0?\d{1,2}$/.test(rawLine)) {
       section = 'steps';
@@ -777,6 +802,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     }
 
     const cleanNoNum = rawLine.replace(/^\(\d+\)\s*/, '').replace(/^\d+[.)]\s*/, '').trim();
+    if (!cleanNoNum) continue;
 
     if (ingredientHeaders.test(cleanNoNum)) {
       section = 'ingredients';
@@ -787,17 +813,35 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
       continue;
     }
 
+    const nextLineClean = i + 1 < lines.length
+      ? stripTimerUiArtifacts(lines[i + 1]).replace(/^\(\d+\)\s*/, '').replace(/^\d+[.)]\s*/, '').trim()
+      : '';
+    const nextIsIngredient = nextLineClean ? isIngredientCandidate(nextLineClean) : false;
+
     const subHeaderCheck = splitStepHeadingAndBody(cleanNoNum);
     if (subHeaderCheck.heading && !subHeaderCheck.body) {
-      section = 'steps';
-      steps.push('### ' + subHeaderCheck.heading);
+      const cleanH = stripTimerUiArtifacts(subHeaderCheck.heading);
+      if (!cleanH) continue;
+      if (nextIsIngredient || section === 'ingredients') {
+        section = 'ingredients';
+        ingredients.push('### ' + cleanH);
+      } else {
+        section = 'steps';
+        steps.push('### ' + cleanH);
+      }
       continue;
     }
 
-    const isNumberedStep = /^\d+[.)]\s+/.test(rawLine) && (actionVerbRegex.test(cleanNoNum) || cleanNoNum.length > 22);
+    const coreNoParens = cleanNoNum.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    const isNumberedStep =
+      /^\d+[.)]\s+/.test(rawLine) &&
+      !isIngredientCandidate(cleanNoNum) &&
+      (actionVerbRegex.test(coreNoParens) || coreNoParens.length > 26);
     const hasCookingDetails =
-      actionVerbRegex.test(cleanNoNum) &&
-      (cleanNoNum.length >= 22 || /(?:מעלות|דקות|דקה|תנור|קערה|תבנית|סיר|מחבת|בלילה|תערובת|בצק|קציצות|לביבות)/.test(cleanNoNum));
+      !isIngredientCandidate(cleanNoNum) &&
+      actionVerbRegex.test(coreNoParens) &&
+      (coreNoParens.length >= 22 ||
+        /(?:מעלות|דקות|דקה|תנור|קערה|תבנית|סיר|מחבת|בלילה|תערובת|בצק|קציצות|לביבות)/.test(coreNoParens));
 
     if (section === 'ingredients') {
       if (isNumberedStep || hasCookingDetails || subHeaderCheck.heading) {
@@ -810,12 +854,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     }
 
     if (section === 'steps') {
-      if (
-        cleanNoNum.length <= 50 &&
-        startsWithAmountOrUnit.test(cleanNoNum) &&
-        !actionVerbRegex.test(cleanNoNum) &&
-        !/^\d+[.)]\s+/.test(rawLine)
-      ) {
+      if (isIngredientCandidate(cleanNoNum) && !/^\d+[.)]\s+/.test(rawLine)) {
         ingredients.push(cleanNoNum);
       } else {
         pushStepWithHeadingCheck(cleanNoNum);
@@ -823,17 +862,23 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
       continue;
     }
 
-    const looksLikeIngredient =
-      cleanNoNum.length <= 65 &&
-      startsWithAmountOrUnit.test(cleanNoNum) &&
-      !actionVerbRegex.test(cleanNoNum);
-
-    if (looksLikeIngredient) {
+    if (isIngredientCandidate(cleanNoNum)) {
       ingredients.push(cleanNoNum);
-    } else if (isNumberedStep || hasCookingDetails || subHeaderCheck.heading || (cleanNoNum.length >= 22 && actionVerbRegex.test(cleanNoNum))) {
+    } else if (
+      isNumberedStep ||
+      hasCookingDetails ||
+      subHeaderCheck.heading ||
+      (coreNoParens.length >= 22 && actionVerbRegex.test(coreNoParens))
+    ) {
       pushStepWithHeadingCheck(cleanNoNum);
     }
   }
 
-  return { ingredients, steps };
+  const cleanedIngredients = ingredients.filter((item, idx, arr) => {
+    if (!item.startsWith('### ')) return true;
+    const next = arr[idx + 1];
+    return Boolean(next && !next.startsWith('### '));
+  });
+
+  return { ingredients: cleanedIngredients, steps };
 }
