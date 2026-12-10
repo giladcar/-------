@@ -548,7 +548,7 @@ export default function RecipeBookVault({
                   'px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer text-center disabled:opacity-40 disabled:cursor-not-allowed ' +
                   (darkMode
                     ? 'bg-amber-950/70 border-amber-600/60 text-amber-300 hover:bg-amber-900/70'
-                    : 'bg-amber-100/90 border-amber-300 text-amber-950 hover:bg-amber-200/80')
+                    : 'bg-gradient-to-r from-amber-500 to-orange-500 border-amber-500 text-white shadow-xs hover:bg-amber-200/80')
                 }
               >
                 ⭐ סמן בכוכב
@@ -734,11 +734,11 @@ export default function RecipeBookVault({
                   'px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer text-right sm:text-center ' +
                   (showStarredCategory
                     ? darkMode
-                      ? 'bg-amber-950/80 border-amber-500/70 text-amber-300'
-                      : 'bg-amber-100/90 border-amber-300 text-amber-950'
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-200 shadow-xs'
+                      : 'bg-gradient-to-r from-amber-500 to-orange-500 border-amber-500 text-white shadow-xs'
                     : darkMode
-                    ? 'bg-slate-800 border-slate-700 text-slate-400'
-                    : 'bg-white border-stone-300 text-stone-500')
+                    ? 'bg-slate-800/70 border-slate-700 text-slate-400 hover:bg-slate-800'
+                    : 'bg-stone-100 border-stone-300 text-stone-500 hover:bg-stone-200/70')
                 }
               >
                 ⭐ קטגוריית &quot;מסומנים בכוכב&quot;: {showStarredCategory ? 'דלוק' : 'כבוי'}
@@ -752,11 +752,11 @@ export default function RecipeBookVault({
                     'px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer text-right sm:text-center ' +
                     (keepStarredInRegularDefault
                       ? darkMode
-                        ? 'bg-sky-950/70 border-sky-600/60 text-sky-300'
-                        : 'bg-sky-50 border-sky-300 text-sky-900'
+                        ? 'bg-sky-500/20 border-sky-400 text-sky-200 shadow-xs'
+                        : 'bg-sky-600 border-sky-600 text-white shadow-xs'
                       : darkMode
-                      ? 'bg-slate-800 border-slate-700 text-slate-400'
-                      : 'bg-white border-stone-300 text-stone-600')
+                      ? 'bg-slate-800/70 border-slate-700 text-slate-400 hover:bg-slate-800'
+                      : 'bg-stone-100 border-stone-300 text-stone-500 hover:bg-stone-200/70')
                   }
                 >
                   📌 הצג גם בקטגוריה רגילה: {keepStarredInRegularDefault ? 'דלוק' : 'כבוי'}
@@ -1032,11 +1032,11 @@ export default function RecipeBookVault({
                                           'text-[11px] px-2 py-0.5 rounded-full font-bold border transition cursor-pointer ' +
                                           (isRecipeShownInRegular(rec)
                                             ? darkMode
-                                              ? 'bg-sky-950/80 border-sky-700/70 text-sky-300'
-                                              : 'bg-sky-50 border-sky-300 text-sky-800'
+                                              ? 'bg-sky-500/25 border-sky-400 text-sky-200 shadow-2xs'
+                                              : 'bg-sky-600 border-sky-600 text-white shadow-2xs'
                                             : darkMode
-                                            ? 'bg-amber-950/80 border-amber-600/70 text-amber-300'
-                                            : 'bg-amber-100 border-amber-300 text-amber-900')
+                                            ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                                            : 'bg-stone-100 border-stone-300 text-stone-600 hover:bg-stone-200/70')
                                         }
                                       >
                                         {isRecipeShownInRegular(rec) ? '📌 גם ברגילה' : '⭐ רק בכוכבים'}
@@ -1277,11 +1277,11 @@ export default function RecipeBookVault({
                                         'text-[11px] px-2 py-0.5 rounded-full font-bold border transition cursor-pointer ' +
                                         (isRecipeShownInRegular(rec)
                                           ? darkMode
-                                            ? 'bg-sky-950/80 border-sky-700/70 text-sky-300'
-                                            : 'bg-sky-50 border-sky-300 text-sky-800'
+                                            ? 'bg-sky-500/25 border-sky-400 text-sky-200 shadow-2xs'
+                                            : 'bg-sky-600 border-sky-600 text-white shadow-2xs'
                                           : darkMode
-                                          ? 'bg-amber-950/80 border-amber-600/70 text-amber-300'
-                                          : 'bg-amber-100 border-amber-300 text-amber-900')
+                                          ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                                          : 'bg-stone-100 border-stone-300 text-stone-600 hover:bg-stone-200/70')
                                       }
                                     >
                                       {isRecipeShownInRegular(rec) ? '📌 גם ברגילה' : '⭐ רק בכוכבים'}

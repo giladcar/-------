@@ -1441,12 +1441,12 @@ export default function Home() {
                 type="button"
                 onClick={handleToggleCookingMode}
                 className={
-                  'px-3 sm:px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer ' +
+                  'px-3 sm:px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer ' +
                   (cookingMode
-                    ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-orange-500/30 ring-2 ring-orange-400/40'
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white border border-orange-500 shadow-md shadow-orange-500/30 ring-2 ring-orange-400/40'
                     : darkMode
-                    ? 'bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700'
-                    : 'bg-amber-100 hover:bg-amber-200/80 text-amber-900 border border-amber-300')
+                    ? 'bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                    : 'bg-white hover:bg-stone-100 text-stone-700 border border-stone-300')
                 }
               >
                 🔥 {cookingMode ? 'מצב בישול פעיל' : 'מצב בישול'}
