@@ -10,6 +10,7 @@ export interface ParsedIngredient {
   scaledAmount: number | null;
   gramsEquivalent: number | null;
   substitutionNote: string | null;
+  isOptional?: boolean;
   displayText: string;
 }
 
@@ -159,6 +160,17 @@ function parseFractionNumber(raw: string): number | null {
   };
 
   const cleaned = raw.trim();
+  const hebrewWordFractions: Record<string, number> = {
+    'חצי': 0.5,
+    'רבע': 0.25,
+    'שליש': 0.333,
+    'שני שליש': 0.667,
+    'שני שלישים': 0.667,
+    'שלושה רבעים': 0.75,
+  };
+  if (hebrewWordFractions[cleaned] !== undefined) {
+    return hebrewWordFractions[cleaned];
+  }
   for (const [char, val] of Object.entries(unicodeFractions)) {
     if (cleaned.includes(char)) {
       const prefix = cleaned.replace(char, '').trim();
@@ -319,7 +331,10 @@ export function parseAndScaleLine(
   convertToGrams: boolean,
   measureSystem: MeasureSystem = 'metric'
 ): ParsedIngredient {
-  const trimmed = normalizeMultiplicationInIngredientLine(line);
+  const optionalRegex = /\s*\(?\s*לא\s+חובה\s*\)?\s*/gi;
+  const isOptional = optionalRegex.test(line);
+  const lineWithoutOptional = line.replace(optionalRegex, ' ').replace(/\s+/g, ' ').trim();
+  const trimmed = normalizeMultiplicationInIngredientLine(lineWithoutOptional);
   if (!trimmed) {
     return {
       originalLine: line,
@@ -346,7 +361,7 @@ export function parseAndScaleLine(
   const unitsPattern = allUnits.sort((a, b) => b.length - a.length).join('|');
 
   const regex = new RegExp(
-    '^(\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d+(?:[.,]\\d+)?|[½⅓⅔¼¾⅛])\\s*(' +
+    '^(שלושה רבעים|שני שלישים|שני שליש|חצי|רבע|שליש|\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d+(?:[.,]\\d+)?|[½⅓⅔¼¾⅛])\\s*(' +
       unitsPattern +
       ')?(?:\\s+של)?\\s+(.+)$',
     'i'
@@ -375,6 +390,7 @@ export function parseAndScaleLine(
       scaledAmount: null,
       gramsEquivalent: null,
       substitutionNote: subNote,
+      isOptional,
       displayText: display,
     };
   }
@@ -448,6 +464,7 @@ export function parseAndScaleLine(
     scaledAmount,
     gramsEquivalent,
     substitutionNote,
+    isOptional,
     displayText,
   };
 }
@@ -606,8 +623,19 @@ export function extractRecipeTitleFromText(rawText: string): string {
   return '';
 }
 
+export function stripTimerUiArtifacts(text: string): string {
+  return text
+    .replace(/(?:⏱️?\s*)?(?:הפעל|השהה|אפס|סגור)?\s*טיימר\s*(?:\([^)]*\))?\s*(?:טיימר\s*פועל\s*:?\s*(?:\d{1,2}:\d{2}|\d{2})?)?/gi, ' ')
+    .replace(/טיימר\s*פועל\s*:?\s*(?:\d{1,2}:\d{2}|\d{2})?/gi, ' ')
+    .replace(/תזכורת\s*:\s*\d+\s*דק['׳]?\s*לפני/gi, ' ')
+    .replace(/^(?:\d{1,2}:\d{2}|00)\s+(?=[א-ת])/g, '')
+    .replace(/\s+(?:\d{1,2}:\d{2}|00)\s*$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function splitStepHeadingAndBody(line: string): { heading: string | null; body: string } {
-  const trimmed = line.trim();
+  const trimmed = stripTimerUiArtifacts(line);
   if (!trimmed) return { heading: null, body: '' };
 
   if (trimmed.startsWith('### ')) {

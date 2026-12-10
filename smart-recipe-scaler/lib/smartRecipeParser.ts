@@ -2,10 +2,12 @@ import {
   extractRecipeFromText,
   extractRecipeTitleFromText,
   splitStepHeadingAndBody,
+  stripTimerUiArtifacts,
 } from './recipeEngine';
 
 export interface SmartParsedRecipe {
   title: string;
+  yieldText?: string;
   ingredients: string[];
   equipment: string[];
   steps: string[];
@@ -17,7 +19,7 @@ const NOTE_PATTERNS: RegExp[] = [
   /^(?:הערה|הערות|טיפ|טיפים|שימו לב|שים לב|שדרוג|המלצה|המלצות|בונוס|חשוב לדעת)\s*[:\-–]?/i,
   /(?:אני\s+שמתי|שמתי\s+במקום|השתמשתי\s+ב|אפשר\s+להחליף|ניתן\s+להחליף|במקום\s+[^,.]{2,25}\s+(?:אפשר|ניתן|שמתי))/i,
   /(?:אפשר\s+לעשות\s+את\s+זה|אפשר\s+להוסיף|ניתן\s+להוסיף|אפשר\s+גם|אפשר\s+בלי|אפשר\s+עם)/i,
-  /(?:לפי\s+הצורך|לא\s+צריכים?\s+להיות|אין\s+צורך\s+ב|לא\s+חובה)/i,
+  /(?:לא\s+צריכים?\s+להיות|אין\s+צורך\s+ב)/i,
   /(?:רק\s*לוודא|חשוב\s+לוודא|שימו\s+לב\s+ש|להיזהר\s+לא|שהוא\s+לא\s+מתייבש|שלא\s+יתייבש|שלא\s+יישרף)/i,
 ];
 
@@ -33,13 +35,43 @@ const NUMBER_WORDS =
 const STANDALONE_EQUIPMENT_RE =
   /^(?:(?:תבנית|סיר|מחבת|קערה|קערת|מטרפה|לקקן|מערוך|פומפייה|מסננת|קרש\s+חיתוך|מיקסר|בלנדר|מעבד\s+מזון|נייר\s+אפייה|רדיד\s+אלומיניום)(?:\s+[א-ת0-9*xX×"'-]+){0,5}|\d{2}\s*[*xX×]\s*\d{2}(?:\s*ס"מ)?)$/i;
 
+export function extractRecipeYield(rawText: string): string {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const yieldPatterns: RegExp[] = [
+    /(?:מהכמות\s+הזאת\s+(?:אמורות\s+לצאת|יוצאות|יוצאים)\s*)((?:כ-?|בסביבות\s+)?\d+(?:\s*[-–]\s*\d+)?\s+[א-ת"']{2,20})/i,
+    /(?:כמות\s*:?\s*|מתאים\s+ל[-\s]?|מספיק\s+ל[-\s]?|ל[-\s]?)((?:כ-?|בסביבות\s+)?\d+(?:\s*[-–]\s*\d+)?\s+(?:מנות|מנה|סועדים|יחידות|לביבות|קציצות|עוגיות|מאפינס|פנקייקים|כדורים|פרוסות|לחמניות|בורקסים|כיסונים|קרפים|וופלים))/i,
+    /\b((?:כ-?|בסביבות\s+)?\d+(?:\s*[-–]\s*\d+)?\s+(?:מנות|מנה|סועדים|לביבות|קציצות|עוגיות|מאפינס|פנקייקים|לחמניות|בורקסים))\b/i,
+    /\b(תבנית\s+(?:אינגליש\s+קייק|עגולה|מלבנית|מרובעת)(?:\s+(?:אחת|24|26|28))?)\b/i,
+  ];
+
+  for (const line of lines) {
+    for (const re of yieldPatterns) {
+      const m = line.match(re);
+      if (m && m[1]) {
+        const res = m[1].replace(/[.,;:!?]+$/, '').replace(/\s+/g, ' ').trim();
+        if (res.length >= 4 && res.length <= 36) {
+          return res;
+        }
+      }
+    }
+  }
+  return '';
+}
+
 export function cleanOcrNoise(rawText: string): string {
   const lines = rawText
     .replace(/\r\n/g, '\n')
     .split('\n')
     .map((line) =>
       line
+        .replace(/(?:⏱️?\s*)?(?:הפעל|השהה|אפס|סגור)?\s*טיימר\s*(?:\([^)]*\))?\s*(?:טיימר\s*פועל\s*:?\s*(?:\d{1,2}:\d{2}|\d{2})?)?/gi, ' ')
+        .replace(/טיימר\s*פועל\s*:?\s*(?:\d{1,2}:\d{2}|\d{2})?/gi, ' ')
         .replace(/\b\d{1,2}:\d{2}\b/g, ' ')
+        .replace(/^00\s+(?=[א-ת])/g, '')
         .replace(/\b\d{1,3}%\b/g, ' ')
         .replace(/[|¦~_=^<>«»●▪▫■□◆◇★☆♦♣♠♥❤🙈😍😋🤤👌👍🙏🔥✨\\]/g, ' ')
         .replace(/([א-ת]{2,})7(?=\s|$|[.,])/g, '$1')
@@ -66,16 +98,23 @@ export function cleanOcrNoise(rawText: string): string {
 
 function splitCombinedIngredientLines(items: string[]): string[] {
   const result: string[] = [];
-  const startQtyRe = new RegExp('^(?:' + NUMBER_WORDS + '|' + UNIT_WORDS + ')(?:\\s|$)', 'i');
+  const startQtyRe = new RegExp(
+    '^(?:' + NUMBER_WORDS + '|' + UNIT_WORDS + '|שני\s+שליש|שלושה\s+רבעים|קמצוץ)(?:\\s|$)',
+    'i'
+  );
 
   for (const item of items) {
     if (item.includes(',')) {
-      const parts = item
+      const hasTrailingOptional = /\(?\s*לא\s+חובה\s*\)?\s*$/i.test(item);
+      const baseItem = hasTrailingOptional
+        ? item.replace(/\s*\(?\s*לא\s+חובה\s*\)?\s*$/i, '').trim()
+        : item;
+      const parts = baseItem
         .split(/\s*,\s*/)
         .map((p) => p.trim())
         .filter(Boolean);
       if (parts.length >= 2 && parts.every((p) => startQtyRe.test(p) && p.length >= 4)) {
-        result.push(...parts);
+        result.push(...parts.map((p) => (hasTrailingOptional ? p + ' (לא חובה)' : p)));
         continue;
       }
     }
@@ -107,6 +146,13 @@ function isEquipmentSpecLine(line: string): boolean {
 function isNoteText(text: string): boolean {
   const t = text.trim();
   if (t.length < 7) return false;
+  const startsWithIngredientQty = new RegExp(
+    '^(?:' + NUMBER_WORDS + '|' + UNIT_WORDS + '|שני\s+שליש|שלושה\s+רבעים|קמצוץ|מלח|פלפל)\b',
+    'i'
+  ).test(t);
+  if (startsWithIngredientQty && /\(?\s*לא\s+חובה\s*\)?/i.test(t) && t.length <= 110) {
+    return false;
+  }
   return NOTE_PATTERNS.some((re) => re.test(t));
 }
 
@@ -447,7 +493,8 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
       continue;
     }
 
-    cleanedSteps.push(stepLine);
+    const cleanTimerStep = stripTimerUiArtifacts(stepLine);
+    if (cleanTimerStep) cleanedSteps.push(cleanTimerStep);
   }
 
   // הסרת כותרות משנה (###) שנותרו ריקות לאחר סינון השלבים
@@ -477,8 +524,11 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     });
   }
 
+  const yieldText = extractRecipeYield(rawInput);
+
   return {
     title,
+    yieldText,
     ingredients,
     equipment,
     steps,

@@ -170,7 +170,7 @@ import { ActiveTimerItem, ActiveTimersPanel } from '@/components/ActiveTimersPan
 import { FinishedTimerItem, formatReminderLabel, getReminderOptionsForSeconds, getLogicalDefaultReminderMinutes, formatCountdownClock, TimerActionToast, TimerFinishedModal } from '@/lib/timerUiHelpers';
 import { SavedRecipeItem, loadSavedRecipes, persistSavedRecipes, DEFAULT_CATEGORIES } from '@/lib/recipeBook';
 import { SavedGroceryRecipe } from '@/lib/groceryAndPrep';
-import { parseRecipeAndNotes } from '@/lib/smartRecipeParser';
+import { parseRecipeAndNotes, extractRecipeYield } from '@/lib/smartRecipeParser';
 import RecipeScreenshotsImporter, { StructuredImageResult } from '@/components/RecipeScreenshotsImporter';
 import RecipeBookVault from '@/components/RecipeBookVault';
 import { GlobalUnitBar, IngredientUnitSelect } from '@/components/UnitConversionControls';
@@ -798,6 +798,17 @@ export default function Home() {
 
   const equipmentList = liveParsed.equipment;
   const notesList = liveParsed.notes;
+  const detectedYieldText = useMemo(() => {
+    const rawYield = liveParsed.yieldText || extractRecipeYield(unifiedRecipeText);
+    if (!rawYield) return '';
+    if (Math.abs(scaleFactor - 1) < 0.001) return rawYield;
+    return rawYield.replace(/\d+(?:\.\d+)?/g, (numStr) => {
+      const n = parseFloat(numStr);
+      if (!Number.isFinite(n)) return numStr;
+      const scaled = Math.round(n * scaleFactor * 10) / 10;
+      return Number.isInteger(scaled) ? String(scaled) : String(scaled);
+    });
+  }, [liveParsed.yieldText, unifiedRecipeText, scaleFactor]);
 
   // עיבוד שלבי הכנה כולל כותרות משנה (### ...) וטיימרים
   const processedSteps = useMemo(() => {
@@ -1333,7 +1344,7 @@ export default function Home() {
       dir="rtl"
       className={
         'min-h-screen overflow-x-hidden font-sans transition-colors ' +
-        (deviceType === 'mobile' ? 'p-2.5 pb-10 ' : deviceType === 'tablet' ? 'p-4 ' : 'p-5 md:p-7 ') +
+        (deviceType === 'mobile' ? 'p-2.5 pb-24 ' : deviceType === 'tablet' ? 'p-4 pb-24 ' : 'p-5 md:p-7 pb-24 ') +
         (darkMode ? 'bg-gradient-to-b from-slate-950 via-[#0B1120] to-slate-950 text-slate-100' : 'bg-gradient-to-b from-[#FAF7F2] via-[#F5EFE6] to-[#EFE8DC] text-stone-900')
       }
     >
@@ -1889,7 +1900,7 @@ export default function Home() {
                     טקסט המתכון המלא
                   </label>
                   <textarea
-                    rows={deviceType === 'mobile' ? 10 : 16}
+                    rows={deviceType === 'mobile' ? (mobilePane === 'both' ? 6 : 11) : 16}
                     value={unifiedRecipeText}
                     onChange={(e) => setUnifiedRecipeText(e.target.value)}
                     placeholder="התחל לכתוב או להדביק כאן את המתכון שלך...&#10;&#10;המערכת תפריד אוטומטית מצרכים, כלים נדרשים, הכנות מראש, שלבי הכנה והערות."
@@ -1990,14 +2001,14 @@ export default function Home() {
                 </div>
               ) : (
                 <>
-                  {/* כותרת מתכון + פעולות */}
+                  {/* כותרת מתכון + כמות מנות + פעולות */}
                   <div
                     className={
-                      'flex flex-wrap items-center justify-between gap-2 pb-3 border-b ' +
+                      'flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b ' +
                       (darkMode ? 'border-slate-800' : 'border-stone-200')
                     }
                   >
-                    <div className="flex items-center gap-2.5 flex-1 min-w-[180px]">
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
                       <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-white flex items-center justify-center text-sm shadow-sm shrink-0">
                         ✨
                       </span>
@@ -2007,33 +2018,46 @@ export default function Home() {
                         onChange={(e) => setRecipeName(e.target.value)}
                         placeholder="הוסף שם למתכון..."
                         className={
-                          'flex-1 min-w-0 px-3 py-1.5 rounded-xl border text-sm font-extrabold ' +
+                          'flex-1 min-w-[150px] px-3 py-1.5 rounded-xl border text-sm font-extrabold ' +
                           (darkMode
                             ? 'bg-slate-800 border-slate-700 text-white'
                             : 'bg-orange-50 border-orange-300 text-stone-900')
                         }
                       />
+                      {detectedYieldText && (
+                        <span
+                          className={
+                            'inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-extrabold border shrink-0 ' +
+                            (darkMode
+                              ? 'bg-amber-950/70 border-amber-700/70 text-amber-200'
+                              : 'bg-amber-100/90 border-amber-300 text-amber-950')
+                          }
+                        >
+                          <span>🍽️</span>
+                          <span>{detectedYieldText}</span>
+                        </span>
+                      )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="grid grid-cols-3 sm:flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={handleAddCurrentToGrocery}
-                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer text-center"
                       >
                         + לקניות
                       </button>
                       <button
                         type="button"
                         onClick={handleShareWhatsApp}
-                        className="px-3 py-1.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                        className="px-3 py-1.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer text-center"
                       >
                         וואטסאפ
                       </button>
                       <button
                         type="button"
                         onClick={handleCopyRecipe}
-                        className={'px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ' + inputClass}
+                        className={'px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer text-center ' + inputClass}
                       >
                         {copySuccess ? '✓ הועתק' : 'העתק'}
                       </button>
@@ -2102,11 +2126,23 @@ export default function Home() {
                                   <div
                                     className={
                                       (cookingMode || deviceType === 'mobile' ? 'text-sm sm:text-base ' : 'text-xs sm:text-sm ') +
-                                      'font-semibold break-words ' +
+                                      'font-semibold break-words flex flex-wrap items-center gap-1.5 ' +
                                       (isChecked ? 'line-through' : '')
                                     }
                                   >
-                                    {item.finalDisplayText}
+                                    <span>{item.finalDisplayText}</span>
+                                    {item.isOptional && (
+                                      <span
+                                        className={
+                                          'inline-flex items-center px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-extrabold border ' +
+                                          (darkMode
+                                            ? 'bg-slate-700/90 border-slate-600 text-amber-300'
+                                            : 'bg-amber-100 border-amber-300 text-amber-900')
+                                        }
+                                      >
+                                        לא חובה
+                                      </span>
+                                    )}
                                   </div>
                                   {item.substitutionNote && (
                                     <div
