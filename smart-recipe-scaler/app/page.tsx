@@ -14,6 +14,8 @@ interface ConfirmDialogState {
   onConfirm: () => void;
 }
 
+const normalizeUrlInput = (u: string) => { const t = u.trim(); return t && !/^https?:\/\//i.test(t) && /^[a-z0-9.-]+\.[a-z]{2,}/i.test(t) ? 'https://' + t : t; };
+
 function buildUnifiedRecipeString(params: {
   ingredients: string[];
   equipment?: string[];
@@ -42,7 +44,7 @@ async function fetchFromUserBrowser(
 ): Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string } | null> {
   let parsed: URL;
   try {
-    parsed = new URL(targetUrl);
+    parsed = new URL(normalizeUrlInput(targetUrl));
   } catch {
     return null;
   }
@@ -595,7 +597,7 @@ export default function Home() {
 
         // 1. חילוץ חכם מקישור (URL) במרוץ מקבילי בין השרת לדפדפן הביתי
   const handleExtractUrl = async () => {
-    const cleanUrl = recipeUrl.trim();
+    const cleanUrl = normalizeUrlInput(recipeUrl); if (cleanUrl !== recipeUrl) setRecipeUrl(cleanUrl);
     if (!cleanUrl) {
       setExtractFeedback({ type: 'error', message: 'נא להזין כתובת URL תקינה של מתכון.' });
       return;

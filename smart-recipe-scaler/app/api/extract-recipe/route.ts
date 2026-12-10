@@ -1,3 +1,5 @@
+const normalizeServerUrl = (u: string) => { const t = u.trim(); return t && !/^https?:\/\//i.test(t) && /^[a-z0-9.-]+\.[a-z]{2,}/i.test(t) ? 'https://' + t : t; };
+const normalizeBodyUrl = <T extends { url?: unknown }>(d: T): T => { if (d && typeof d.url === 'string') { (d as { url: string }).url = normalizeServerUrl(d.url); } return d; };
 import { NextRequest, NextResponse } from 'next/server';
 import {
   fetchRecipeFromUrlSmart,
@@ -9,7 +11,7 @@ export const maxDuration = 30;
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = normalizeBodyUrl(await req.json());
     const url = typeof body?.url === 'string' ? body.url.trim() : '';
     const rawHtml = typeof body?.rawHtml === 'string' ? body.rawHtml : '';
     const rawText = typeof body?.rawText === 'string' ? body.rawText : '';
