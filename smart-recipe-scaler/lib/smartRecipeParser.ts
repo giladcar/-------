@@ -357,6 +357,55 @@ export function extractEquipmentFromText(text: string): string[] {
   return found;
 }
 
+function splitStepParagraphIntoActions(paragraph: string): string[] {
+  const text = paragraph.trim();
+  if (!text || text.startsWith('### ')) return text ? [text] : [];
+
+  const sentences: string[] = [];
+  let current = '';
+  let parenDepth = 0;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(' || ch === '[') parenDepth++;
+    else if ((ch === ')' || ch === ']') && parenDepth > 0) parenDepth--;
+
+    current += ch;
+
+    if (parenDepth === 0 && (ch === '.' || ch === '!')) {
+      const prevChar = i > 0 ? text[i - 1] : '';
+      const nextChar = i + 1 < text.length ? text[i + 1] : '';
+      const afterSpace = text.slice(i + 1).trimStart();
+
+      const isDecimal = /\d/.test(prevChar) && /\d/.test(nextChar);
+      const isShortAbbrev = /(?:^|\s)[א-ת]{1,2}\.$/.test(current.trim());
+
+      if (!isDecimal && !isShortAbbrev && /\s/.test(nextChar) && afterSpace.length >= 8) {
+        const trimmedSentence = current.trim();
+        if (trimmedSentence) {
+          sentences.push(trimmedSentence);
+          current = '';
+        }
+      }
+    }
+  }
+
+  if (current.trim()) {
+    sentences.push(current.trim());
+  }
+
+  const merged: string[] = [];
+  for (const s of sentences) {
+    if (merged.length > 0 && s.length < 12) {
+      merged[merged.length - 1] = merged[merged.length - 1] + ' ' + s;
+    } else {
+      merged.push(s);
+    }
+  }
+
+  return merged.length > 0 ? merged : [text];
+}
+
 export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   const cleaned = cleanOcrNoise(rawInput);
   const title = extractRecipeTitleFromText(cleaned);
@@ -460,43 +509,46 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     }
   }
 
-  // סינון שלבים שהם בפועל הערות מידה או מפרט תבניות וכלים
+  // פיצול פסקאות ארוכות לשלבים נפרדים וסינון הערות מידה או מפרט כלים
   const cleanedSteps: string[] = [];
-  for (const stepLine of steps) {
-    const cleanStep = stepLine.replace(/^\d+[.)]\s*/, '').trim();
-    if (!cleanStep) continue;
+  for (const rawStepLine of steps) {
+    const cleanStepParagraph = rawStepLine.replace(/^\d+[.)]\s*/, '').trim();
+    if (!cleanStepParagraph) continue;
 
-    if (cleanStep.startsWith('### ')) {
-      cleanedSteps.push(cleanStep);
+    if (cleanStepParagraph.startsWith('### ')) {
+      cleanedSteps.push(cleanStepParagraph);
       continue;
     }
 
-    if (isNoteText(cleanStep)) {
-      const cleanNote = cleanStep
-        .replace(/^(?:הערה|הערות|טיפ|טיפים|שימו לב|שים לב|שדרוג|המלצה)\s*[:\-–]\s*/i, '')
-        .trim();
-      if (cleanNote && !notes.includes(cleanNote)) {
-        notes.push(cleanNote);
-      }
-      continue;
-    }
-
-    if (isEquipmentSpecLine(cleanStep)) {
-      const toolsInLine = extractEquipmentFromText(cleanStep);
-      if (toolsInLine.length > 0) {
-        for (const t of toolsInLine) {
-          if (!standaloneTools.some((existing) => existing === t || existing.startsWith(t + ' '))) {
-            standaloneTools.push(t);
-          }
+    const actionSentences = splitStepParagraphIntoActions(cleanStepParagraph);
+    for (const cleanStep of actionSentences) {
+      if (isNoteText(cleanStep)) {
+        const cleanNote = cleanStep
+          .replace(/^(?:הערה|הערות|טיפ|טיפים|שימו לב|שים לב|שדרוג|המלצה)\s*[:\-–]\s*/i, '')
+          .trim();
+        if (cleanNote && !notes.includes(cleanNote)) {
+          notes.push(cleanNote);
         }
-      } else if (!standaloneTools.includes(cleanStep)) {
-        standaloneTools.push(cleanStep);
+        continue;
       }
-      continue;
-    }
 
-    const cleanTimerStep = stripTimerUiArtifacts(stepLine);
-    if (cleanTimerStep) cleanedSteps.push(cleanTimerStep);
+      if (isEquipmentSpecLine(cleanStep)) {
+        const toolsInLine = extractEquipmentFromText(cleanStep);
+        if (toolsInLine.length > 0) {
+          for (const t of toolsInLine) {
+            if (!standaloneTools.some((existing) => existing === t || existing.startsWith(t + ' '))) {
+              standaloneTools.push(t);
+            }
+          }
+        } else if (!standaloneTools.includes(cleanStep)) {
+          standaloneTools.push(cleanStep);
+        }
+        continue;
+      }
+
+      const cleanTimerStep = stripTimerUiArtifacts(cleanStep);
+      if (cleanTimerStep) cleanedSteps.push(cleanTimerStep);
+    }
   }
 
   // הסרת כותרות משנה (###) שנותרו ריקות לאחר סינון השלבים
