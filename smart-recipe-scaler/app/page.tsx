@@ -1025,6 +1025,7 @@ export default function Home() {
       }
       setCookingMode(false);
     } else {
+      setActiveExtractor('none');
       setCookingMode(true);
     }
   };
@@ -1237,12 +1238,12 @@ export default function Home() {
   }, [mainCategory, savedRecipes]);
 
   const cardClass = darkMode
-    ? 'bg-slate-900 border-slate-800 text-slate-100 shadow-xl shadow-black/30'
-    : 'bg-white border-stone-200/90 text-stone-900 shadow-sm';
+    ? 'bg-slate-900/85 backdrop-blur-md border-slate-800/90 text-slate-100 shadow-[0_8px_32px_rgba(0,0,0,0.42)] transition-all duration-200'
+    : 'bg-white/92 backdrop-blur-md border-stone-200/75 text-stone-900 shadow-[0_4px_24px_-4px_rgba(28,25,23,0.06)] transition-all duration-200';
 
   const inputClass = darkMode
-    ? 'bg-slate-800 border-slate-700 text-slate-100 placeholder-slate-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 focus:outline-none transition-all'
-    : 'bg-stone-50 border-stone-300 text-stone-900 placeholder-stone-400 focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-500/15 focus:outline-none transition-all';
+    ? 'bg-slate-800/85 border-slate-700/90 text-slate-100 placeholder-slate-400 focus:border-orange-500 focus:bg-slate-800 focus:ring-4 focus:ring-orange-500/15 focus:outline-none transition-all duration-200'
+    : 'bg-stone-50/85 border-stone-200/90 text-stone-900 placeholder-stone-400 focus:border-orange-500 focus:bg-white focus:ring-4 focus:ring-orange-500/12 focus:outline-none transition-all duration-200';
 
   const labelTitleClass = darkMode ? 'text-slate-100' : 'text-stone-800';
   const mutedTextClass = darkMode ? 'text-slate-400' : 'text-stone-600';
@@ -1325,12 +1326,12 @@ export default function Home() {
       className={
         'min-h-screen overflow-x-hidden font-sans transition-colors ' +
         (deviceType === 'mobile' ? 'p-2.5 pb-10 ' : deviceType === 'tablet' ? 'p-4 ' : 'p-5 md:p-7 ') +
-        (darkMode ? 'bg-slate-950 text-slate-100' : 'bg-[#F7F4EF] text-stone-900')
+        (darkMode ? 'bg-gradient-to-b from-slate-950 via-[#0B1120] to-slate-950 text-slate-100' : 'bg-gradient-to-b from-[#FAF7F2] via-[#F5EFE6] to-[#EFE8DC] text-stone-900')
       }
     >
       <div className="max-w-7xl mx-auto space-y-3.5 sm:space-y-4 min-w-0">
         {/* סרגל ניווט עליון */}
-        <header className={'flex flex-wrap items-center justify-between gap-2.5 px-3.5 sm:px-4 py-3 sm:py-3.5 rounded-2xl border ' + cardClass}>
+        <header className={'flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-5 py-3.5 sm:py-4 rounded-3xl border ' + cardClass}>
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-orange-500 via-amber-500 to-rose-500 text-white flex items-center justify-center text-xl sm:text-2xl shadow-md shadow-orange-500/25 shrink-0">
               👨‍🍳
@@ -1450,10 +1451,10 @@ export default function Home() {
                 type="button"
                 onClick={() => setAppScreen('vault')}
                 className={
-                  'p-6 rounded-2xl border-2 transition-all flex flex-col items-center justify-center gap-3 cursor-pointer shadow-xs ' +
+                  'p-7 rounded-3xl border transition-all duration-200 hover:-translate-y-0.5 flex flex-col items-center justify-center gap-3 cursor-pointer ' +
                   (darkMode
-                    ? 'bg-slate-800/80 border-indigo-500/50 hover:border-indigo-400 hover:bg-slate-800 text-slate-100'
-                    : 'bg-indigo-50/70 border-indigo-200 hover:border-indigo-500 hover:bg-indigo-50 text-indigo-950')
+                    ? 'bg-gradient-to-b from-slate-800/90 to-slate-900/90 border-indigo-500/35 hover:border-indigo-400/70 hover:shadow-[0_10px_28px_-6px_rgba(99,102,241,0.28)] text-slate-100'
+                    : 'bg-gradient-to-b from-white to-indigo-50/60 border-indigo-200/80 hover:border-indigo-400 hover:shadow-[0_10px_28px_-6px_rgba(79,70,229,0.16)] text-indigo-950')
                 }
               >
                 <span className="text-4xl">📚</span>
@@ -1467,10 +1468,10 @@ export default function Home() {
                 type="button"
                 onClick={() => setAppScreen('cook')}
                 className={
-                  'p-6 rounded-2xl border-2 transition-all flex flex-col items-center justify-center gap-3 cursor-pointer shadow-xs ' +
+                  'p-7 rounded-3xl border transition-all duration-200 hover:-translate-y-0.5 flex flex-col items-center justify-center gap-3 cursor-pointer ' +
                   (darkMode
-                    ? 'bg-slate-800/80 border-orange-500/50 hover:border-orange-400 hover:bg-slate-800 text-slate-100'
-                    : 'bg-orange-50/80 border-orange-200 hover:border-orange-500 hover:bg-orange-50 text-orange-950')
+                    ? 'bg-gradient-to-b from-slate-800/90 to-slate-900/90 border-orange-500/35 hover:border-orange-400/70 hover:shadow-[0_10px_28px_-6px_rgba(249,115,22,0.28)] text-slate-100'
+                    : 'bg-gradient-to-b from-white to-orange-50/65 border-orange-200/80 hover:border-orange-400 hover:shadow-[0_10px_28px_-6px_rgba(234,88,12,0.16)] text-orange-950')
                 }
               >
                 <span className="text-4xl">🍳</span>
@@ -1544,8 +1545,8 @@ export default function Home() {
         )}
 
         {/* כרטיסיית ייבוא וחילוץ חכם */}
-        {appScreen === 'cook' && activeExtractor !== 'none' && (
-          <section ref={extractorSectionRef} className={'scroll-mt-4 p-3.5 sm:p-4 rounded-2xl border space-y-3 ' + cardClass}>
+        {appScreen === 'cook' && !cookingMode && activeExtractor !== 'none' && (
+          <section ref={extractorSectionRef} className={'scroll-mt-4 p-4 sm:p-5 rounded-3xl border space-y-3.5 ' + cardClass}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span className={'text-xs font-black tracking-wide ' + (darkMode ? 'text-orange-400' : 'text-orange-700')}>
@@ -1876,7 +1877,7 @@ export default function Home() {
               {!hasRecipeContent ? (
                 <div
                   className={
-                    'h-full min-h-[340px] flex flex-col items-center justify-center text-center p-6 rounded-2xl border-2 border-dashed ' +
+                    'h-full min-h-[340px] flex flex-col items-center justify-center text-center p-6 rounded-2xl border ' +
                     (darkMode ? 'border-slate-700 bg-slate-800/30' : 'border-stone-300 bg-stone-50/70')
                   }
                 >
