@@ -1377,7 +1377,10 @@ export default function Home() {
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
-              onClick={() => setAppScreen('home')}
+              onClick={() => {
+                setCookingMode(false);
+                setAppScreen('home');
+              }}
               className={
                 'px-3 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1.5 cursor-pointer ' +
                 (appScreen === 'home'
@@ -1390,35 +1393,22 @@ export default function Home() {
               🏠 מסך פתיחה
             </button>
 
-            <button
-              type="button"
-              onClick={() => setAppScreen('vault')}
-                      className={
-                'px-3 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1.5 cursor-pointer ' +
-                (appScreen === 'vault'
-                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                  : darkMode
-                  ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
-                  : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
-              }
-            >
-              📚 ספר מתכונים ({savedRecipes.length})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setAppScreen('cook')}
-              className={
-                'px-3 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1.5 cursor-pointer ' +
-                (appScreen === 'cook'
-                  ? 'bg-amber-500 text-stone-950 border-amber-500 shadow-sm'
-                  : darkMode
-                  ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
-                  : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
-              }
-            >
-              🍳 בישול
-            </button>
+            {appScreen === 'cook' && (
+              <button
+                type="button"
+                onClick={handleToggleCookingMode}
+                className={
+                  'px-3 sm:px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer ' +
+                  (cookingMode
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-orange-500/30 ring-2 ring-orange-400/40'
+                    : darkMode
+                    ? 'bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700'
+                    : 'bg-amber-100 hover:bg-amber-200/80 text-amber-900 border border-amber-300')
+                }
+              >
+                🔥 {cookingMode ? 'מצב בישול פעיל' : 'מצב בישול'}
+              </button>
+            )}
 
             <button
               type="button"
@@ -1703,6 +1693,24 @@ export default function Home() {
 
         {appScreen === 'cook' && (
           <>
+            {/* מרכז טיימרים במצב בישול */}
+            {cookingMode && (
+              <ActiveTimersPanel
+                timers={activeTimers}
+                darkMode={darkMode}
+                onToggleTimer={handleToggleTimerById}
+                onResetTimer={handleResetTimerById}
+                onRemoveTimer={handleRemoveTimerById}
+                onUpdateReminder={(id, reminderMinutes) =>
+                  setActiveTimers((prev) =>
+                    prev.map((t) =>
+                      t.id === id ? { ...t, reminderMinutes, earlyAlertTriggered: false } : t
+                    )
+                  )
+                }
+                onAddCustomTimer={handleAddCustomTimer}
+              />
+            )}
           {/* בורר תצוגה אוטומטי לטלפון נייד (מופיע רק בנייד מחוץ למצב בישול) */}
         {deviceType === 'mobile' && !cookingMode && (
           <div className={'grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl border ' + cardClass}>
