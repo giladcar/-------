@@ -1117,6 +1117,55 @@ export default function Home() {
     });
   };
 
+  // מצב חלונית קופצת לשמירת מתכון בספר המתכונים
+  const [isSaveBookModalOpen, setIsSaveBookModalOpen] = useState<boolean>(false);
+  const [saveModalTitle, setSaveModalTitle] = useState<string>('');
+  const [saveModalCategory, setSaveModalCategory] = useState<string>('קינוחים');
+  const [saveModalCustomCategory, setSaveModalCustomCategory] = useState<string>('');
+  const [saveModalSubCategory, setSaveModalSubCategory] = useState<string>('עוגות');
+  const [saveModalCustomSubCategory, setSaveModalCustomSubCategory] = useState<string>('');
+  const [saveModalFavorite, setSaveModalFavorite] = useState<boolean>(false);
+
+  const openSaveToBookModal = () => {
+    const firstCat = Object.keys(DEFAULT_CATEGORIES)[0] || 'קינוחים';
+    const firstSub = (DEFAULT_CATEGORIES[firstCat] && DEFAULT_CATEGORIES[firstCat][0]) || 'כללי';
+    setSaveModalTitle((recipeName || liveParsed.title || '').trim());
+    setSaveModalCategory(firstCat);
+    setSaveModalCustomCategory('');
+    setSaveModalSubCategory(firstSub);
+    setSaveModalCustomSubCategory('');
+    setSaveModalFavorite(false);
+    setSaveValidationError(null);
+    setMissingSaveFields({});
+    setIsCookSettingsOpen(false);
+    setIsSaveBookModalOpen(true);
+  };
+
+  const handleSubmitSaveBookModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const resolvedCat = (saveModalCustomCategory.trim() || saveModalCategory || '').trim();
+    const resolvedSub = (saveModalCustomSubCategory.trim() || saveModalSubCategory || '').trim();
+    const savedOk = saveRecipeValidated({
+      title: saveModalTitle,
+      category: resolvedCat,
+      subCategory: resolvedSub,
+      favorite: saveModalFavorite,
+    });
+    if (savedOk) {
+      setIsSaveBookModalOpen(false);
+      triggerVaultToast(
+        'המתכון "' +
+          saveModalTitle.trim() +
+          '" נשמר בהצלחה בספר המתכונים (' +
+          resolvedCat +
+          ' - ' +
+          resolvedSub +
+          ')',
+        'save'
+      );
+    }
+  };
+
   // שמירה לספרייה עם חסימה והתראה בשדות חסרים
   const saveRecipeValidated = (meta: {
     title: string;
@@ -1767,7 +1816,12 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => openSmartExtractor('url', true)}
-                  className="px-2.5 sm:px-3 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-[11px] sm:text-xs font-extrabold shadow-xs text-center cursor-pointer transition-all"
+                  className={
+                    'px-2.5 sm:px-3 py-2 rounded-xl text-[11px] sm:text-xs font-bold border text-center cursor-pointer transition-all ' +
+                    (darkMode
+                      ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
+                      : 'bg-stone-50 border-stone-200 hover:bg-orange-50 hover:border-orange-300 text-stone-800')
+                  }
                 >
                   🔗 קישור
                 </button>
@@ -2688,14 +2742,14 @@ export default function Home() {
           <button
             type="button"
             onClick={() => setIsCookSettingsOpen((prev) => !prev)}
-            aria-label="הגדרות מתכון וכמויות"
+            aria-label="הכפלות ופעולות"
             className={
               'fixed bottom-5 left-4 sm:bottom-6 sm:left-6 z-40 px-4 py-3 rounded-full bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-orange-500/35 ring-2 flex items-center gap-2 transition-all active:scale-95 cursor-pointer ' +
               (darkMode ? 'ring-slate-900' : 'ring-white')
             }
           >
             <span className="text-base leading-none">⚙️</span>
-            <span>הגדרות ופעולות</span>
+            <span>הכפלות ופעולות</span>
             {(scaleFactor !== 1 || dietMode !== 'none' || convertToGrams || measureSystem !== 'metric' || tempUnit !== 'C' || showAirFryer) && (
               <span className="px-1.5 py-0.5 rounded-full bg-white/25 text-[10px] font-black">
                 {scaleFactor !== 1 ? 'x' + scaleFactor : 'פעיל'}
@@ -2725,7 +2779,7 @@ export default function Home() {
                       ⚙️
                     </span>
                     <div>
-                      <h3 className="text-sm sm:text-base font-black">הגדרות מתכון וכמויות</h3>
+                      <h3 className="text-sm sm:text-base font-black">הכפלות ופעולות</h3>
                       <p className={'text-[11px] ' + mutedTextClass}>
                         השינויים חלים מיד על המצרכים ושלבי ההכנה
                       </p>
@@ -2775,7 +2829,8 @@ export default function Home() {
 <span className='text-xs font-black'>⚡ פעולות מהירות למתכון</span>
 <button type='button' onClick={()=>{setIsCookSettingsOpen(false);setIsGroceryOpen(true);}} className={'px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer '+(darkMode?'bg-slate-900 border-slate-700 text-amber-300 hover:bg-slate-700':'bg-white border-stone-300 text-stone-800 hover:bg-stone-100')}>🛒 רשימת קניות ({groceryRecipes.length})</button>
 </div>
-<div className='grid grid-cols-3 gap-2'>
+<div className='grid grid-cols-2 sm:grid-cols-4 gap-2'>
+<button type='button' disabled={hasRecipeContent===false} onClick={openSaveToBookModal} className='py-2 px-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 disabled:opacity-40 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer text-center'>📚 שמור בספר</button>
 <button type='button' disabled={hasRecipeContent===false} onClick={()=>{handleAddCurrentToGrocery();setIsCookSettingsOpen(false);}} className='py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer text-center'>+ לקניות</button>
 <button type='button' disabled={hasRecipeContent===false} onClick={handleShareWhatsApp} className='py-2 px-2 rounded-xl bg-green-600 hover:bg-green-700 disabled:opacity-40 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer text-center'>וואטסאפ</button>
 <button type='button' disabled={hasRecipeContent===false} onClick={handleCopyRecipe} className={'py-2 px-2 rounded-xl border disabled:opacity-40 text-xs font-extrabold transition-colors cursor-pointer text-center '+inputClass}>{copySuccess?'✓ הועתק':'📋 העתק'}</button>
@@ -2954,6 +3009,186 @@ export default function Home() {
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {isSaveBookModalOpen && (
+            <div
+              dir="rtl"
+              onClick={() => setIsSaveBookModalOpen(false)}
+              className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-2.5 sm:p-4"
+            >
+              <form
+                onSubmit={handleSubmitSaveBookModal}
+                onClick={(e) => e.stopPropagation()}
+                className={
+                  'w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border shadow-2xl space-y-4 ' +
+                  (darkMode
+                    ? 'bg-slate-900 border-slate-700 text-slate-100'
+                    : 'bg-white border-stone-200 text-stone-900')
+                }
+              >
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-stone-500/15">
+                  <div className="flex items-center gap-2">
+                    <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center text-base shadow-xs">
+                      📚
+                    </span>
+                    <div>
+                      <h3 className="text-sm sm:text-base font-black">שמירת מתכון בספר המתכונים</h3>
+                      <p className={'text-[11px] ' + mutedTextClass}>
+                        הגדר שם, קטגוריה ותת-קטגוריה לשמירה בספר
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsSaveBookModalOpen(false)}
+                    aria-label="סגור חלונית שמירה"
+                    className={
+                      'w-8 h-8 rounded-xl border font-black text-xs flex items-center justify-center cursor-pointer ' +
+                      (darkMode
+                        ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                        : 'bg-stone-100 border-stone-300 text-stone-700 hover:bg-stone-200')
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {saveValidationError && (
+                  <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-600 dark:text-red-300 text-xs font-bold">
+                    ⚠️ {saveValidationError}
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-extrabold mb-1">שם המתכון</label>
+                    <input
+                      type="text"
+                      value={saveModalTitle}
+                      onChange={(e) => setSaveModalTitle(e.target.value)}
+                      placeholder="הקלד שם למתכון..."
+                      className={
+                        'w-full px-3.5 py-2 rounded-xl border text-xs font-bold ' +
+                        inputClass +
+                        (missingSaveFields.name ? ' border-red-500 ring-1 ring-red-500' : '')
+                      }
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-extrabold mb-1">קטגוריה ראשית</label>
+                      <select
+                        value={saveModalCategory}
+                        onChange={(e) => {
+                          const nextCat = e.target.value;
+                          setSaveModalCategory(nextCat);
+                          const firstSub =
+                            (DEFAULT_CATEGORIES[nextCat] && DEFAULT_CATEGORIES[nextCat][0]) || 'כללי';
+                          setSaveModalSubCategory(firstSub);
+                        }}
+                        className={
+                          'w-full px-3 py-2 rounded-xl border text-xs font-bold ' +
+                          inputClass +
+                          (missingSaveFields.category ? ' border-red-500 ring-1 ring-red-500' : '')
+                        }
+                      >
+                        {Array.from(
+                          new Set([
+                            ...Object.keys(DEFAULT_CATEGORIES),
+                            ...savedRecipes.map((r) => r.category).filter(Boolean),
+                          ])
+                        ).map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={saveModalCustomCategory}
+                        onChange={(e) => setSaveModalCustomCategory(e.target.value)}
+                        placeholder="או הקלד קטגוריה חדשה..."
+                        className={'w-full mt-1.5 px-3 py-1.5 rounded-xl border text-xs ' + inputClass}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-extrabold mb-1">תת-קטגוריה</label>
+                      <select
+                        value={saveModalSubCategory}
+                        onChange={(e) => setSaveModalSubCategory(e.target.value)}
+                        className={
+                          'w-full px-3 py-2 rounded-xl border text-xs font-bold ' +
+                          inputClass +
+                          (missingSaveFields.subCategory ? ' border-red-500 ring-1 ring-red-500' : '')
+                        }
+                      >
+                        {Array.from(
+                          new Set([
+                            ...(DEFAULT_CATEGORIES[saveModalCustomCategory.trim() || saveModalCategory] || ['כללי']),
+                            ...savedRecipes
+                              .filter((r) => r.category === (saveModalCustomCategory.trim() || saveModalCategory))
+                              .map((r) => r.subCategory)
+                              .filter(Boolean),
+                          ])
+                        ).map((sub) => (
+                          <option key={sub} value={sub}>
+                            {sub}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={saveModalCustomSubCategory}
+                        onChange={(e) => setSaveModalCustomSubCategory(e.target.value)}
+                        placeholder="או הקלד תת-קטגוריה חדשה..."
+                        className={'w-full mt-1.5 px-3 py-1.5 rounded-xl border text-xs ' + inputClass}
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSaveModalFavorite((prev) => !prev)}
+                    className={
+                      'w-full py-2.5 px-3.5 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ' +
+                      (saveModalFavorite
+                        ? 'bg-gradient-to-r from-amber-500 to-orange-500 border-amber-500 text-white shadow-xs'
+                        : darkMode
+                        ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                        : 'bg-stone-50 border-stone-300 text-stone-700 hover:bg-stone-100')
+                    }
+                  >
+                    <span>{saveModalFavorite ? '⭐' : '☆'}</span>
+                    <span>{saveModalFavorite ? 'מסומן כמועדף (כוכב)' : 'סמן מתכון זה כמועדף (כוכב)'}</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-stone-500/15">
+                  <button
+                    type="button"
+                    onClick={() => setIsSaveBookModalOpen(false)}
+                    className={
+                      'px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer ' +
+                      (darkMode
+                        ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                        : 'bg-stone-100 border-stone-300 text-stone-700 hover:bg-stone-200')
+                    }
+                  >
+                    ביטול
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                  >
+                    💾 שמור בספר המתכונים
+                  </button>
+                </div>
+              </form>
             </div>
           )}
         </>
