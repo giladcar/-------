@@ -171,6 +171,7 @@ import { ConversionUnit, convertIngredientLine } from '@/lib/unitConverter';
 import { ActiveTimerItem, ActiveTimersPanel } from '@/components/ActiveTimersPanel';
 import { FinishedTimerItem, formatReminderLabel, getReminderOptionsForSeconds, getLogicalDefaultReminderMinutes, formatCountdownClock, TimerActionToast, TimerFinishedModal } from '@/lib/timerUiHelpers';
 import { SavedRecipeItem, loadSavedRecipes, persistSavedRecipes, DEFAULT_CATEGORIES } from '@/lib/recipeBook';
+import { startLiveBookSync, BOOK_REMOTE_UPDATED_EVENT, BOOK_SYNC_STATUS_EVENT, LiveBookSyncStatus } from '@/lib/liveBookSync';
 import { SavedGroceryRecipe } from '@/lib/groceryAndPrep';
 import { parseRecipeAndNotes, extractRecipeYield } from '@/lib/smartRecipeParser';
 import RecipeScreenshotsImporter, { StructuredImageResult } from '@/components/RecipeScreenshotsImporter';
@@ -366,6 +367,8 @@ export default function Home() {
     }
   }, [darkMode]);
 
+  const [bookSyncStatus, setBookSyncStatus] = useState<LiveBookSyncStatus>('live');
+
   useEffect(() => {
     setSavedRecipes(loadSavedRecipes());
     if (typeof window !== 'undefined') {
@@ -376,6 +379,32 @@ export default function Home() {
         // התעלם
       }
     }
+
+    const handleRemoteBookUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ recipes?: SavedRecipeItem[] }>).detail;
+      if (Array.isArray(detail?.recipes)) {
+        setSavedRecipes(detail.recipes);
+      } else {
+        setSavedRecipes(loadSavedRecipes());
+      }
+    };
+
+    const handleBookSyncStatus = (e: Event) => {
+      const detail = (e as CustomEvent<{ status?: LiveBookSyncStatus }>).detail;
+      if (detail?.status) {
+        setBookSyncStatus(detail.status);
+      }
+    };
+
+    window.addEventListener(BOOK_REMOTE_UPDATED_EVENT, handleRemoteBookUpdated);
+    window.addEventListener(BOOK_SYNC_STATUS_EVENT, handleBookSyncStatus);
+    const stopLiveBookSync = startLiveBookSync();
+
+    return () => {
+      window.removeEventListener(BOOK_REMOTE_UPDATED_EVENT, handleRemoteBookUpdated);
+      window.removeEventListener(BOOK_SYNC_STATUS_EVENT, handleBookSyncStatus);
+      stopLiveBookSync();
+    };
   }, []);
 
   const persistGroceryRecipes = (items: SavedGroceryRecipe[]) => {
@@ -1455,7 +1484,7 @@ export default function Home() {
                 >
                   <span className={'w-1.5 h-1.5 rounded-full ' + (isOnline ? 'bg-emerald-500' : 'bg-red-500')} />
                   <span className="sm:hidden">{isOnline ? 'מסונכרן' : 'אופליין'}</span>
-                  <span className="hidden sm:inline">{isOnline ? 'מסונכרן (מחובר לאינטרנט)' : 'לא מסונכרן (אין אינטרנט)'}</span>
+                  <span className="hidden sm:inline">{isOnline ? (bookSyncStatus === 'syncing' ? 'מסנכרן ספר מתכונים...' : bookSyncStatus === 'error' ? 'שגיאת סנכרון ספר' : 'ספר מתכונים מסונכרן חי') : 'לא מסונכרן (אין אינטרנט)'}</span>
                 </span>
               </div>
               <p className={'text-xs hidden lg:block ' + mutedTextClass}>
@@ -2035,7 +2064,7 @@ export default function Home() {
                     <button
                       type="button"
                       onClick={() => openSmartExtractor('url', true)}
-                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white text-xs font-extrabold shadow-sm transition-all cursor-pointer"
+                      className={'px-4 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer '+(darkMode?'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100':'bg-white border-stone-300 hover:bg-stone-100 text-stone-800')}
                     >
                       🔗 ייבא מקישור
                     </button>

@@ -85,6 +85,11 @@ export function persistSavedRecipes(items: SavedRecipeItem[]): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    window.dispatchEvent(
+      new CustomEvent('smart-recipe-book-local-write', {
+        detail: { recipes: items },
+      })
+    );
   } catch {
     // חריגת מכסת LocalStorage או חסימה
   }
