@@ -67,7 +67,7 @@ export function collectSyncableEntries(): Record<string, string> {
     const key = window.localStorage.key(i);
     if (!key) continue;
     if (META_KEYS.has(key)) continue;
-    if (key.startsWith('__next') || key.startsWith('ally-')) continue;
+    if (!['smart_recipe_scaler_book_v1', 'smart_recipe_grocery_recipes_v1', 'vault_show_starred_cat', 'vault_keep_starred_regular', 'vault_per_star_keep_regular'].includes(key)) continue;
     const val = window.localStorage.getItem(key);
     if (val !== null) {
       entries[key] = val;
@@ -99,6 +99,7 @@ export async function pullCloudState(syncKey: string): Promise<CloudSyncRecord |
     method: 'GET',
     headers: getHeaders(anonKey),
     cache: 'no-store',
+    signal: AbortSignal.timeout(15000),
   });
 
   if (!res.ok) {
@@ -129,6 +130,7 @@ export async function pushCloudState(
     headers: getHeaders(anonKey, {
       Prefer: 'resolution=merge-duplicates,return=representation',
     }),
+    signal: AbortSignal.timeout(15000),
     body: JSON.stringify({
       sync_key: syncKey.trim(),
       payload: entries,

@@ -69,29 +69,65 @@ export const DEFAULT_CATEGORIES: Record<string, string[]> = {
   'ארוחות בוקר ומאפים': ['לחמים וחלות', 'פשטידות', 'חביתות וממרחים'],
 };
 
+export function normalizeSavedRecipes(value: unknown): SavedRecipeItem[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: SavedRecipeItem[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Record<string, unknown>;
+    const id = typeof r.id === 'string' && r.id.trim() ? r.id : '';
+    const title = typeof r.title === 'string' ? r.title.trim() : '';
+    if (!id || !title || seen.has(id)) continue;
+    seen.add(id);
+    const servings = (v: unknown) => {
+      const n = typeof v === 'number' ? v : Number(v);
+      return Number.isFinite(n) && n > 0 ? Math.min(1000, n) : 4;
+    };
+    out.push({
+      id,
+      title,
+      category: typeof r.category === 'string' && r.category.trim() ? r.category : 'כללי',
+      subCategory: typeof r.subCategory === 'string' && r.subCategory.trim() ? r.subCategory : 'כללי',
+      favorite: r.favorite === true,
+      rawIngredients: typeof r.rawIngredients === 'string' ? r.rawIngredients : '',
+      rawSteps: typeof r.rawSteps === 'string' ? r.rawSteps : '',
+      originalServings: servings(r.originalServings),
+      targetServings: servings(r.targetServings),
+      dietMode: (['none', 'vegan', 'gluten-free'].includes(String(r.dietMode))
+        ? r.dietMode
+        : 'none') as SavedRecipeItem['dietMode'],
+      convertToGrams: r.convertToGrams === true,
+      createdAt: typeof r.createdAt === 'string' ? r.createdAt : new Date(0).toISOString(),
+    });
+  }
+  return out;
+}
+
 export function loadSavedRecipes(): SavedRecipeItem[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return normalizeSavedRecipes(JSON.parse(raw));
   } catch {
     return [];
   }
 }
 
-export function persistSavedRecipes(items: SavedRecipeItem[]): void {
-  if (typeof window === 'undefined') return;
+export function persistSavedRecipes(items: SavedRecipeItem[]): boolean {
+  if (typeof window === 'undefined') return false;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    const clean = normalizeSavedRecipes(items);
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
     window.dispatchEvent(
       new CustomEvent('smart-recipe-book-local-write', {
-        detail: { recipes: items },
+        detail: { recipes: clean },
       })
     );
+    return true;
   } catch {
-    // חריגת מכסת LocalStorage או חסימה
+    return false;
   }
 }
 

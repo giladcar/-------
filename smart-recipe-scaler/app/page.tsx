@@ -48,6 +48,21 @@ async function fetchFromUserBrowser(
   } catch {
     return null;
   }
+  const host = parsed.hostname.toLowerCase();
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password ||
+      (parsed.port && parsed.port !== '80' && parsed.port !== '443') ||
+      host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') ||
+      /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) || host === '::1') {
+    return null;
+  }
+  const fetchCapped = async (url: string, init?: RequestInit): Promise<string> => {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(12000) });
+    if (!res.ok) throw new Error('relay HTTP ' + res.status);
+    const text = await res.text();
+    if (text.length > 1_200_000) throw new Error('relay too large');
+    return text;
+  };
 
   const origin = parsed.origin;
   const segments = parsed.pathname.split('/').filter(Boolean);
@@ -70,9 +85,7 @@ async function fetchFromUserBrowser(
     for (const ep of wpEndpoints) {
       tasks.push(
         (async () => {
-          const res = await fetch(ep, { headers: { Accept: 'application/json' } });
-          if (!res.ok) throw new Error('WP client failed');
-          const data = await res.json();
+          const data = JSON.parse(await fetchCapped(ep, { headers: { Accept: 'application/json' } }));
           if (!Array.isArray(data) || data.length === 0) throw new Error('WP empty');
           const first = data.find((p) => p?.content?.rendered && p.content.rendered.length > 100);
           if (!first) throw new Error('No content');
@@ -88,17 +101,13 @@ async function fetchFromUserBrowser(
 
   tasks.push(
     (async () => {
-      const availRes = await fetch(
+      const avail = JSON.parse(await fetchCapped(
         'https://archive.org/wayback/available?url=' + encodeURIComponent(targetUrl)
-      );
-      if (!availRes.ok) throw new Error('Wayback client failed');
-      const avail = await availRes.json();
+      ));
       const snapUrl: string | undefined = avail?.archived_snapshots?.closest?.url;
       if (!snapUrl) throw new Error('No snapshot');
       const rawSnap = snapUrl.replace(/^http:/i, 'https:').replace(/\/web\/(\d+)\//, '/web/$1id_/');
-      const htmlRes = await fetch(rawSnap);
-      if (!htmlRes.ok) throw new Error('Snap fetch failed');
-      const html = await htmlRes.text();
+      const html = await fetchCapped(rawSnap);
       if (!html || html.length < 400) throw new Error('Short html');
       return { rawHtml: html, sourceHint: 'Web Archive' };
     })()
@@ -106,11 +115,9 @@ async function fetchFromUserBrowser(
 
   tasks.push(
     (async () => {
-      const res = await fetch('https://s.jina.ai/' + encodeURIComponent(targetUrl), {
+      const txt = await fetchCapped('https://s.jina.ai/' + encodeURIComponent(targetUrl), {
         headers: { Accept: 'text/plain' },
       });
-      if (!res.ok) throw new Error('Jina search client failed');
-      const txt = await res.text();
       if (!txt || txt.length < 250 || /Warning: Target URL returned error/i.test(txt)) {
         throw new Error('Invalid jina search');
       }
@@ -120,9 +127,7 @@ async function fetchFromUserBrowser(
 
   tasks.push(
     (async () => {
-      const res = await fetch('https://api.allorigins.win/get?url=' + encodeURIComponent(targetUrl));
-      if (!res.ok) throw new Error('AllOrigins client failed');
-      const json = await res.json();
+      const json = JSON.parse(await fetchCapped('https://api.allorigins.win/get?url=' + encodeURIComponent(targetUrl)));
       const html = typeof json?.contents === 'string' ? json.contents : '';
       if (!html || html.length < 400 || /Just a moment\.\.\./i.test(html)) {
         throw new Error('Blocked HTML');
@@ -133,9 +138,7 @@ async function fetchFromUserBrowser(
 
   tasks.push(
     (async () => {
-      const res = await fetch('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(targetUrl));
-      if (!res.ok) throw new Error('CodeTabs client failed');
-      const html = await res.text();
+      const html = await fetchCapped('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(targetUrl));
       if (!html || html.length < 400 || /Just a moment\.\.\./i.test(html)) {
         throw new Error('Blocked HTML');
       }
@@ -211,7 +214,7 @@ export default function Home() {
 
   // סרגל ניווט עליון: ספר מתכונים וסנכרון
   const [topPanel, setTopPanel] = useState<'none' | 'vault'>('none');
-  const [appScreen, setAppScreen] = useState<'home' | 'vault' | 'cook'>('home');
+  const [appScreen, setAppScreen] = useState<'home' | 'vault' | 'cook'>('vault');
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const extractorSectionRef = React.useRef<HTMLElement | null>(null);
   const urlInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -246,7 +249,7 @@ export default function Home() {
   const [isCookSettingsOpen, setIsCookSettingsOpen] = useState<boolean>(false);
 
   const applyCookScaleMultiplier = (val: number) => {
-    if (!Number.isFinite(val) || val <= 0) return;
+    if (!Number.isFinite(val) || val < 0.1 || val > 50) return;
     setScaleFactor(val);
     setCustomScale(String(val));
     setTargetServings(Math.max(1, Math.round(originalServings * val)));
@@ -563,7 +566,8 @@ export default function Home() {
     label: string,
     notes: string[] = [],
     equipment: string[] = [],
-    detectedTitle: string = ''
+    detectedTitle: string = '',
+    detectedServings?: number
   ) => {
     const unified = buildUnifiedRecipeString({
       ingredients,
@@ -579,9 +583,23 @@ export default function Home() {
     setCheckedItems({});
     setLineUnits({});
     setGlobalUnit('original');
+    // ייבוא חדש תמיד נפתח ב-x1
+    setScaleFactor(1);
+    setCustomScale('1');
+    if (detectedServings && Number.isFinite(detectedServings) && detectedServings > 0) {
+      const serv = Math.min(1000, Math.round(detectedServings));
+      setOriginalServings(serv);
+      setTargetServings(serv);
+    } else {
+      setTargetServings(originalServings);
+    }
 
-    if (detectedTitle && detectedTitle.trim()) {
-      setRecipeName(cleanDetectedRecipeTitle(detectedTitle));
+    const cleanTitle = cleanDetectedRecipeTitle(detectedTitle || '');
+    const firstIng = ingredients.find((i) => !i.startsWith('###')) || '';
+    if (cleanTitle && cleanTitle !== firstIng &&
+        !/^(?:-?\d|חצי|רבע|half)\b/i.test(cleanTitle) &&
+        !/^(?:\d+(?:[.,]\d+)?\s*)?(?:גרם|כוסות?|כפות?|כפיות?|g|kg|ml|cups?|tbsp|tsp)\s+/i.test(cleanTitle)) {
+      setRecipeName(cleanTitle);
     }
 
     // בטלפון עבור אוטומטית לתצוגת המתכון המוכן לאחר חילוץ מוצלח
@@ -589,15 +607,18 @@ export default function Home() {
       setMobilePane('result');
     }
 
+    const reparsed = parseRecipeAndNotes(unified);
+    const ingCount = reparsed.ingredients.filter((i) => !i.startsWith('###')).length;
+    const stepCount = reparsed.steps.filter((st) => !st.startsWith('###')).length;
     setExtractFeedback({
       type: 'success',
       message:
         'חולצו בהצלחה ' +
-        ingredients.length +
+        ingCount +
         ' מצרכים' +
-        (equipment.length > 0 ? ', ' + equipment.length + ' כלים' : '') +
+        (reparsed.equipment.length > 0 ? ', ' + reparsed.equipment.length + ' כלים' : '') +
         ' ו-' +
-        steps.filter((s) => !s.startsWith('### ')).length +
+        stepCount +
         ' שלבי הכנה (' +
         label +
         ').',
@@ -610,17 +631,18 @@ export default function Home() {
     label: string,
     notes: string[] = [],
     equipment: string[] = [],
-    detectedTitle: string = ''
+    detectedTitle: string = '',
+    detectedServings?: number
   ) => {
     if (unifiedRecipeText.trim().length > 15 && label !== 'ארגון AI') {
       askConfirm({
         title: 'החלפת מתכון קיים בעורך',
         message: 'קיים כרגע מתכון בעורך. האם להחליף אותו במתכון החדש שחולץ (' + label + ')?',
         confirmLabel: 'כן, החלף מתכון',
-        onConfirm: () => applyExtractedDataNow(ingredients, steps, label, notes, equipment, detectedTitle),
+        onConfirm: () => applyExtractedDataNow(ingredients, steps, label, notes, equipment, detectedTitle, detectedServings),
       });
     } else {
-      applyExtractedDataNow(ingredients, steps, label, notes, equipment, detectedTitle);
+      applyExtractedDataNow(ingredients, steps, label, notes, equipment, detectedTitle, detectedServings);
     }
   };
 
@@ -694,6 +716,15 @@ export default function Home() {
       const equipArr = Array.isArray(data.equipment) ? (data.equipment as string[]) : [];
       const methodStr = typeof data.sourceMethod === 'string' ? data.sourceMethod : '';
 
+      const yieldMatch = String(data.yieldText || '').match(/(\d+(?:[.,]\d+)?)/);
+      const detectedServings = yieldMatch ? Number(yieldMatch[1].replace(',', '.')) : undefined;
+      const extraNotes: string[] = [];
+      if (typeof data.totalTimeText === 'string' && data.totalTimeText) extraNotes.push('זמן כולל: ' + data.totalTimeText);
+      else {
+        if (typeof data.prepTimeText === 'string' && data.prepTimeText) extraNotes.push('זמן הכנה: ' + data.prepTimeText);
+        if (typeof data.cookTimeText === 'string' && data.cookTimeText) extraNotes.push('זמן בישול/אפייה: ' + data.cookTimeText);
+      }
+      if (typeof data.sourceUrl === 'string' && data.sourceUrl) extraNotes.push('מקור: ' + data.sourceUrl);
       const smartFallback = parseRecipeAndNotes(
         (titleStr ? titleStr + '\n' : '') + ingsArr.join('\n') + '\n' + stepsArr.join('\n')
       );
@@ -702,15 +733,16 @@ export default function Home() {
         ingsArr.length ? ingsArr : smartFallback.ingredients,
         stepsArr.length ? stepsArr : smartFallback.steps,
         'מקישור' + methodBadge,
-        notesArr.length ? notesArr : smartFallback.notes,
+        [...(notesArr.length ? notesArr : smartFallback.notes), ...extraNotes.filter((n) => !(notesArr.length ? notesArr : smartFallback.notes).includes(n))],
         equipArr.length ? equipArr : smartFallback.equipment,
-        titleStr || smartFallback.title
+        titleStr || smartFallback.title,
+        detectedServings
       );
     } catch (err: unknown) {
       const errMsg =
-        err instanceof Error && err.message && !err.message.includes('failed')
+        err instanceof Error && err.message && !/failed/i.test(err.message)
           ? err.message
-          : 'האתר מוגן בחומת אש קשיחה. ניתן להעתיק את המתכון מהדף ולהדביק בלשונית "הדבק טקסט / בלוג".';
+          : 'לא הצלחנו לייבא מהקישור. ניתן להעתיק את המתכון מהדף ולהדביק בלשונית "הדבק טקסט / בלוג".';
       setExtractFeedback({ type: 'error', message: errMsg });
     } finally {
       setIsExtractingUrl(false);
@@ -732,7 +764,7 @@ export default function Home() {
       result.imageCount + ' תמונות',
       result.notes,
       result.equipment || [],
-      localTitle
+      result.title || localTitle
     );
   };
 
@@ -1251,8 +1283,13 @@ export default function Home() {
     };
 
     const nextList = [newItem, ...savedRecipes];
+    if (!persistSavedRecipes(nextList)) {
+      const errMsg = 'השמירה נכשלה — אחסון הדפדפן מלא או חסום. פנה מקום ונסה שוב.';
+      setSaveValidationError(errMsg);
+      if (typeof window !== 'undefined') window.alert(errMsg);
+      return false;
+    }
     setSavedRecipes(nextList);
-    persistSavedRecipes(nextList);
     setLastSavedSignature(finalName + '||' + unifiedRecipeText.trim());
     setExtractFeedback({ type: 'success', message: 'המתכון "' + finalName + '" נשמר בהצלחה בספרייה!' });
     triggerVaultToast(
@@ -1316,6 +1353,7 @@ export default function Home() {
   };
 
   const handleLoadRecipeFromVault = (item: SavedRecipeItem) => {
+    setAppScreen('cook');
     if (hasUnsavedRecipe) {
       askConfirm({
         title: 'טעינת מתכון מהספר',
@@ -1494,23 +1532,38 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {appScreen !== 'home' && (
+            {appScreen === 'vault' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAppScreen('cook');
+                }}
+                className={
+                  'px-3 sm:px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1.5 cursor-pointer shadow-xs ' +
+                  (darkMode
+                    ? 'bg-gradient-to-r from-orange-600 to-amber-600 border-orange-500 hover:from-orange-500 hover:to-amber-500 text-white'
+                    : 'bg-gradient-to-r from-orange-500 to-amber-500 border-orange-500 hover:from-orange-600 hover:to-amber-600 text-white')
+                }
+              >
+                <span>🍳</span>
+                <span>עריכת / שימוש במתכונים</span>
+              </button>
+            ) : (
               <button
                 type="button"
                 onClick={() => {
                   setCookingMode(false);
-                  setAppScreen('home');
+                  setAppScreen('vault');
                 }}
                 className={
-                  'px-2.5 sm:px-3 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1 cursor-pointer ' +
+                  'px-3 sm:px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1.5 cursor-pointer shadow-xs ' +
                   (darkMode
-                    ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-100'
-                    : 'bg-stone-50 border-stone-300 hover:bg-stone-100 text-stone-800')
+                    ? 'bg-gradient-to-r from-indigo-600 to-violet-600 border-indigo-500 hover:from-indigo-500 hover:to-violet-500 text-white'
+                    : 'bg-gradient-to-r from-indigo-600 to-violet-600 border-indigo-600 hover:from-indigo-700 hover:to-violet-700 text-white')
                 }
               >
-                <span>🏠</span>
-                <span className="hidden sm:inline">מסך פתיחה</span>
-                <span className="sm:hidden">ראשי</span>
+                <span>📚</span>
+                <span>לספר המתכונים</span>
               </button>
             )}
 
@@ -2085,6 +2138,7 @@ export default function Home() {
                       onClick={() => {
                         if (cookingMode) setCookingMode(false);
                         setTopPanel('vault');
+                        setAppScreen('vault');
                         setTimeout(() => {
                           if (typeof window !== 'undefined') {
                             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2912,7 +2966,7 @@ export default function Home() {
                         onChange={(e) => {
                           setCustomScale(e.target.value);
                           const parsed = parseFloat(e.target.value);
-                          if (Number.isFinite(parsed) && parsed > 0) {
+                          if (Number.isFinite(parsed) && parsed >= 0.1 && parsed <= 50) {
                             setScaleFactor(parsed);
     setTargetServings(Math.max(1, Math.round(originalServings * parsed)));
                           }

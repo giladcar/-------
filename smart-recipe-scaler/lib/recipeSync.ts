@@ -28,7 +28,7 @@ export function createLocalStorageBackup(): BackupPayload {
     for (let i = 0; i < window.localStorage.length; i++) {
       const key = window.localStorage.key(i);
       if (!key) continue;
-      if (key.startsWith('__next') || key.startsWith('ally-')) continue;
+      if (!['smart_recipe_scaler_book_v1', 'smart_recipe_grocery_recipes_v1', 'vault_show_starred_cat', 'vault_keep_starred_regular', 'vault_per_star_keep_regular'].includes(key)) continue;
       const val = window.localStorage.getItem(key);
       if (val !== null) {
         entries[key] = val;
@@ -48,6 +48,7 @@ export function exportAsSyncCode(): string {
 }
 
 export function restoreFromBackupInput(rawInput: string): { restoredKeys: number } {
+  if (!rawInput || rawInput.length > 8_000_000) throw new Error('קוד הסנכרון גדול מדי או ריק.');
   const trimmed = rawInput.trim();
   let jsonString = trimmed;
 
@@ -61,13 +62,16 @@ export function restoreFromBackupInput(rawInput: string): { restoredKeys: number
     throw new Error('פורמט קובץ או קוד הסנכרון אינו תקין.');
   }
 
-  const keys = Object.keys(parsed.entries);
-  for (const key of keys) {
+  const allowed = new Set(['smart_recipe_scaler_book_v1', 'smart_recipe_grocery_recipes_v1', 'vault_show_starred_cat', 'vault_keep_starred_regular', 'vault_per_star_keep_regular']);
+  let restored = 0;
+  for (const key of Object.keys(parsed.entries)) {
+    if (!allowed.has(key)) continue;
     const value = parsed.entries[key];
-    if (typeof value === 'string') {
+    if (typeof value === 'string' && value.length <= 5_000_000) {
       window.localStorage.setItem(key, value);
+      restored += 1;
     }
   }
-
-  return { restoredKeys: keys.length };
+  if (restored === 0) throw new Error('לא נמצאו נתוני מתכונים תקינים בקוד הסנכרון.');
+  return { restoredKeys: restored };
 }

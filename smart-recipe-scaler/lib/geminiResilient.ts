@@ -17,9 +17,10 @@ async function discoverFallbackTiers(
   };
 
   try {
-    const listRes = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models?key=' + apiKey
-    );
+    const listRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': apiKey },
+      signal: AbortSignal.timeout(15000),
+    });
     if (!listRes.ok) return fallback;
 
     const data = await listRes.json();
@@ -66,10 +67,11 @@ async function postToGeminiModel(
   apiKey: string,
   requestBody: Record<string, unknown>
 ): Promise<Response> {
-  return fetch(baseUrl + '/models/' + model + ':generateContent?key=' + apiKey, {
+  return fetch(baseUrl + '/models/' + encodeURIComponent(model) + ':generateContent', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify(requestBody),
+    signal: AbortSignal.timeout(60000),
   });
 }
 

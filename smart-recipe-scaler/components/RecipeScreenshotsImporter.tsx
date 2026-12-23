@@ -8,6 +8,7 @@ interface ScreenshotSlot {
 }
 
 export interface StructuredImageResult {
+  title?: string;
   ingredients: string[];
   equipment?: string[];
   steps: string[];
@@ -207,6 +208,7 @@ export default function RecipeScreenshotsImporter({
 
       if (onExtractedStructured) {
         onExtractedStructured({
+          title: typeof data.title === 'string' ? data.title : '',
           ingredients: data.ingredients || [],
           equipment: data.equipment || [],
           steps: data.steps || [],

@@ -100,6 +100,9 @@ const UNIT_CANONICAL: Record<string, string> = {
   שן: 'שיני',
   שיני: 'שיני',
   שיניים: 'שיני',
+  cup: 'כוסות', cups: 'כוסות', tbsp: 'כפות', tablespoon: 'כפות', tablespoons: 'כפות',
+  tsp: 'כפיות', teaspoon: 'כפיות', teaspoons: 'כפיות', g: 'גרם', gram: 'גרם', grams: 'גרם',
+  kg: 'קילו', ml: 'מ"ל', l: 'ליטר', liter: 'ליטר', liters: 'ליטר', pinch: 'קורט',
 };
 
 const UNICODE_FRACTIONS: Record<string, number> = {
@@ -136,13 +139,35 @@ function parseQuantityToken(raw: string): { amount: number | null; rest: string 
     return { amount: Number(simpleFrac[1]) / Number(simpleFrac[2]), rest: simpleFrac[3].trim() };
   }
 
-  const numMatch = s.match(/^(\d+(?:\.\d+)?)\s+(.*)$/);
-  if (numMatch) {
-    return { amount: Number(numMatch[1]), rest: numMatch[2].trim() };
+  const rangeMatch = s.match(/^(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)\s*(.*)$/);
+  if (rangeMatch && rangeMatch[3]) {
+    // לקניות לוקחים את הקצה העליון כדי שלא יחסר
+    return { amount: Math.max(Number(rangeMatch[1].replace(',', '.')), Number(rangeMatch[2].replace(',', '.'))), rest: rangeMatch[3].trim() };
   }
-
-  if (/^חצי\s+/.test(s)) return { amount: 0.5, rest: s.replace(/^חצי\s+/, '').trim() };
-  if (/^רבע\s+/.test(s)) return { amount: 0.25, rest: s.replace(/^רבע\s+/, '').trim() };
+  const attached = s.match(/^(-?\d+(?:[.,]\d+)?)(g|kg|ml|l|oz)\s+(.*)$/i);
+  if (attached) {
+    return { amount: Number(attached[1].replace(',', '.')), rest: attached[2] + ' ' + attached[3].trim() };
+  }
+  const numMatch = s.match(/^(-?\d+(?:[.,]\d+)?)\s+(.*)$/);
+  if (numMatch) {
+    const v = Number(numMatch[1].replace(',', '.'));
+    return { amount: v > 0 ? v : null, rest: numMatch[2].trim() };
+  }
+  const wordAmounts: Array<[RegExp, number]> = [
+    [/^(?:אחד\s+וחצי|אחת\s+וחצי|one\s+and\s+a\s+half)\s+/i, 1.5],
+    [/^(?:שלושת\s+רבעי|שלושה\s+רבעים)\s+/, 0.75],
+    [/^(?:חצי|half)\s+/i, 0.5],
+    [/^(?:רבע|quarter)\s+/i, 0.25],
+    [/^(?:שליש|third)\s+/i, 1 / 3],
+    [/^(?:אחד|אחת|one)\s+/i, 1],
+    [/^(?:שניים|שתיים|שני|שתי|two)\s+/i, 2],
+    [/^(?:שלושה|שלוש|three)\s+/i, 3],
+  ];
+  for (const [re, v] of wordAmounts) {
+    if (re.test(s)) return { amount: v, rest: s.replace(re, '').trim() };
+  }
+  const implicitUnit = s.match(/^(כוסות|כוס|כפות|כף|כפיות|כפית|cups?|tbsp|tsp)\s+(.*)$/i);
+  if (implicitUnit) return { amount: 1, rest: s };
 
   return { amount: null, rest: s };
 }
@@ -255,12 +280,12 @@ export function aggregateGroceryList(recipes: SavedGroceryRecipe[]): {
   const buckets = new Map<string, Bucket>();
 
   const stepVerbGuard =
-    /(?:מחממים|טורפים|מקפלים|מערבבים|אופים|מבשלים|מטגנים|מקציפים|מקררים|מכניסים|יוצקים|מרדדים|מתבלים|מגישים|משמנים|מעלות|דקות)\b/;
+    /(?:מחממים|טורפים|מקפלים|מערבבים|אופים|מבשלים|מטגנים|מקציפים|מקררים|מכניסים|יוצקים|מרדדים|מתבלים|מגישים|משמנים|מעלות|דקות)(?=\s|[.,!?;:]|$)/;
 
   for (const recipe of recipes) {
     for (const rawLine of recipe.ingredients) {
-      const lineWithoutHint = rawLine.replace(/\(~[^)]+\)/g, '').trim();
-      if (!lineWithoutHint) continue;
+      const lineWithoutHint = rawLine.replace(/\(~[^)]+\)/g, '').replace(/⚠️.*$/, '').replace(/^(?:[•*]\s*|-\s+)/, '').trim();
+      if (!lineWithoutHint || lineWithoutHint.startsWith('###')) continue;
       if (lineWithoutHint.length > 65 || stepVerbGuard.test(lineWithoutHint)) continue;
 
       const { amount, rest } = parseQuantityToken(lineWithoutHint);

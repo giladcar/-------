@@ -1,4 +1,4 @@
-import { SavedRecipeItem, loadSavedRecipes } from '@/lib/recipeBook';
+import { SavedRecipeItem, loadSavedRecipes, normalizeSavedRecipes } from '@/lib/recipeBook';
 import {
   subscribeToFirebaseSyncSpace,
   pushToFirebaseSyncSpace,
@@ -42,7 +42,7 @@ function parseBookJson(raw: string | undefined | null): SavedRecipeItem[] | null
   if (typeof raw !== 'string' || !raw.trim()) return null;
   try {
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SavedRecipeItem[]) : null;
+    return Array.isArray(parsed) ? normalizeSavedRecipes(parsed) : null;
   } catch {
     return null;
   }
@@ -73,9 +73,23 @@ export function startLiveBookSync(): () => void {
   let fallbackPollTimer: ReturnType<typeof setInterval> | null = null;
   let unsubscribeFirebase: (() => void) | null = null;
   let lastSyncedSerialized = serializeBook(loadSavedRecipes());
+  let pendingLocalSerialized: string | null = null;
   let useSupabaseFallback = !isFirebaseConfigured();
 
-  const applyRemoteBook = (remoteItems: SavedRecipeItem[]) => {
+  const applyRemoteBook = (remoteItemsIn: SavedRecipeItem[]) => {
+    let remoteItems = normalizeSavedRecipes(remoteItemsIn);
+    if (pendingLocalSerialized && pendingLocalSerialized !== serializeBook(remoteItems)) {
+      // שינוי מקומי שטרם עלה לא נדרס: מקומי גובר על אותו id, תוספות מרוחקות נשמרות
+      const localItems = parseBookJson(pendingLocalSerialized) || loadSavedRecipes();
+      const localIds = new Set(localItems.map((r) => r.id));
+      remoteItems = [...localItems, ...remoteItems.filter((r) => !localIds.has(r.id))];
+      const mergedSerialized = serializeBook(remoteItems);
+      pendingLocalSerialized = mergedSerialized;
+      writeBookSilentlyToStorage(remoteItems);
+      window.dispatchEvent(new CustomEvent(BOOK_REMOTE_UPDATED_EVENT, { detail: { recipes: remoteItems } }));
+      void pushBookNow(remoteItems);
+      return;
+    }
     const remoteSerialized = serializeBook(remoteItems);
     if (remoteSerialized === lastSyncedSerialized) {
       emitSyncStatus(navigator.onLine ? 'live' : 'offline');
@@ -99,8 +113,8 @@ export function startLiveBookSync(): () => void {
 
   const pushBookNow = async (itemsToPush: SavedRecipeItem[]) => {
     if (isDisposed || isApplyingRemote) return;
-    const serialized = serializeBook(itemsToPush);
-    lastSyncedSerialized = serialized;
+    const serialized = serializeBook(normalizeSavedRecipes(itemsToPush));
+    pendingLocalSerialized = serialized;
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       emitSyncStatus('offline');
@@ -115,6 +129,8 @@ export function startLiveBookSync(): () => void {
     try {
       if (!useSupabaseFallback && isFirebaseConfigured()) {
         await pushToFirebaseSyncSpace(spaceKey, payload, deviceId);
+        lastSyncedSerialized = serialized;
+        if (pendingLocalSerialized === serialized) pendingLocalSerialized = null;
         if (!isDisposed) emitSyncStatus('live');
         return;
       }
@@ -126,11 +142,16 @@ export function startLiveBookSync(): () => void {
       const sb = await resolveSupabaseConfig();
       if (sb.url && sb.anonKey) {
         const existing = await pullCloudState(spaceKey);
-        const mergedPayload = {
-          ...(existing?.payload || {}),
-          [BOOK_STORAGE_KEY]: serialized,
-        };
+        const mergedPayload: Record<string, string> = { [BOOK_STORAGE_KEY]: serialized };
+        for (const [k, v] of Object.entries(existing?.payload || {})) {
+          if (k === BOOK_STORAGE_KEY) continue;
+          if (['smart_recipe_grocery_recipes_v1', 'vault_show_starred_cat', 'vault_keep_starred_regular', 'vault_per_star_keep_regular'].includes(k) && typeof v === 'string') {
+            mergedPayload[k] = v;
+          }
+        }
         await pushCloudState(spaceKey, mergedPayload, deviceId);
+        lastSyncedSerialized = serialized;
+        if (pendingLocalSerialized === serialized) pendingLocalSerialized = null;
         if (!isDisposed) emitSyncStatus('live');
       } else if (!isDisposed) {
         emitSyncStatus('error', 'אין חיבור לענן');

@@ -50,23 +50,23 @@ const UNIT_TO_GRAMS: Partial<Record<ConversionUnit, number>> = {
 
 // צפיפות ממוצעת בגרמים לכוס (240 מ"ל)
 const DENSITY_GRAMS_PER_CUP: Array<{ keywords: string[]; gramsPerCup: number }> = [
-  { keywords: ['קמח מלא'], gramsPerCup: 125 },
-  { keywords: ['קמח', 'קורנפלור', 'עמילן'], gramsPerCup: 140 },
-  { keywords: ['אבקת סוכר'], gramsPerCup: 120 },
-  { keywords: ['סוכר חום'], gramsPerCup: 220 },
-  { keywords: ['סוכר'], gramsPerCup: 200 },
-  { keywords: ['חמאה', 'מרגרינה', 'מחמאה'], gramsPerCup: 227 },
-  { keywords: ['שמן'], gramsPerCup: 220 },
-  { keywords: ['דבש', 'סילאן', 'מייפל', 'ריבה'], gramsPerCup: 330 },
-  { keywords: ['טחינה', 'חמאת בוטנים'], gramsPerCup: 250 },
-  { keywords: ['קקאו'], gramsPerCup: 110 },
+  { keywords: ['קמח מלא','whole wheat flour','wholemeal flour'], gramsPerCup: 125 },
+  { keywords: ['קמח','קורנפלור','עמילן','flour','cornstarch','cornflour'], gramsPerCup: 140 },
+  { keywords: ['אבקת סוכר','powdered sugar','icing sugar'], gramsPerCup: 120 },
+  { keywords: ['סוכר חום','brown sugar'], gramsPerCup: 220 },
+  { keywords: ['סוכר','sugar'], gramsPerCup: 200 },
+  { keywords: ['חמאה','מרגרינה','מחמאה','butter','margarine'], gramsPerCup: 227 },
+  { keywords: ['שמן','oil'], gramsPerCup: 220 },
+  { keywords: ['דבש','סילאן','מייפל','ריבה','honey','maple','jam'], gramsPerCup: 330 },
+  { keywords: ['טחינה','חמאת בוטנים','tahini','peanut butter'], gramsPerCup: 250 },
+  { keywords: ['קקאו','cocoa'], gramsPerCup: 110 },
   { keywords: ['אבקת אפייה', 'אבקת אפיה', 'סודה לשתייה', 'סודה לשתיה'], gramsPerCup: 220 },
-  { keywords: ['מלח'], gramsPerCup: 290 },
-  { keywords: ['שיבולת שועל', 'קוואקר'], gramsPerCup: 90 },
-  { keywords: ['אורז'], gramsPerCup: 185 },
+  { keywords: ['מלח','salt'], gramsPerCup: 290 },
+  { keywords: ['שיבולת שועל','קוואקר','oats','oatmeal'], gramsPerCup: 90 },
+  { keywords: ['אורז','rice'], gramsPerCup: 185 },
   { keywords: ['שקדים', 'אגוזים', 'פירורי לחם'], gramsPerCup: 140 },
-  { keywords: ['שוקולד'], gramsPerCup: 170 },
-  { keywords: ['גבינה', 'יוגורט', 'שמנת', 'חלב', 'מים', 'מיץ', 'רוטב', 'חומץ', 'יין'], gramsPerCup: 240 },
+  { keywords: ['שוקולד','chocolate'], gramsPerCup: 170 },
+  { keywords: ['גבינה','יוגורט','שמנת','חלב','מים','מיץ','רוטב','חומץ','יין','cheese','yogurt','cream','milk','water','juice','sauce','vinegar','wine'], gramsPerCup: 240 },
 ];
 
 function getDensityGramsPerCup(ingredientName: string): number {
@@ -95,11 +95,14 @@ function parseAmountToken(raw: string): number | null {
   let s = raw.trim().replace(/^כ-/, '').trim();
   if (!s) return null;
 
-  // טיפול בטווחים כמו 1-2 -> ממוצע 1.5
-  const rangeMatch = s.match(/^(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)$/);
-  if (rangeMatch) {
-    return (parseFloat(rangeMatch[1]) + parseFloat(rangeMatch[2])) / 2;
-  }
+  const wordAmounts: Record<string, number> = {
+    'חצי': 0.5, 'רבע': 0.25, 'שליש': 1 / 3, 'אחד': 1, 'אחת': 1,
+    'אחד וחצי': 1.5, 'אחת וחצי': 1.5, 'שניים': 2, 'שתיים': 2,
+    half: 0.5, quarter: 0.25, third: 1 / 3, one: 1, two: 2,
+    'one and a half': 1.5, 'two and a half': 2.5,
+  };
+  if (wordAmounts[s.toLowerCase()] !== undefined) return wordAmounts[s.toLowerCase()];
+  if (/^\d+(?:[.,]\d+)?\s*[-–]\s*\d+(?:[.,]\d+)?$/.test(s)) return null;
 
   // מספר שלם + שבר Unicode (למשל "1 ½" או "½ 1" ב-RTL)
   const mixedUni1 = s.match(/^(\d+)\s*([½⅓⅔¼¾⅛⅜⅝⅞])$/);
@@ -129,8 +132,8 @@ function parseAmountToken(raw: string): number | null {
   }
 
   // מספר רגיל או עשרוני
-  if (/^\d+(?:\.\d+)?$/.test(s)) {
-    return parseFloat(s);
+  if (/^\d+(?:[.,]\d+)?$/.test(s)) {
+    return parseFloat(s.replace(',', '.'));
   }
 
   return null;
@@ -313,13 +316,35 @@ export function convertIngredientLine(
   }
 
   const cleanedLine = normalizeMultiplicationInIngredientLine(displayLine)
-    .replace(/^[•\-*]\s*/, '')
+    .replace(/^(?:[•*]\s*|-\s+)/, '')
     .replace(/\(\s*~?\s*\d+(?:\.\d+)?\s*גרם\s*\)/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
-  const tokens = cleanedLine.split(/\s+/);
+  let tokens = cleanedLine.split(/\s+/);
+  const attached = tokens[0]?.match(/^(-?\d+(?:[.,]\d+)?)(g|kg|ml|l|oz)$/i);
+  if (attached) tokens = [attached[1], attached[2], ...tokens.slice(1)];
   if (tokens.length < 2) {
+    return { convertedText: displayLine, isConverted: false };
+  }
+  // טווח: ממירים את שני הקצוות, לא ממוצע
+  const rangeTok = tokens[0].match(/^(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)$/);
+  if (rangeTok && matchUnitWord(tokens[1])) {
+    const rest = tokens.slice(1).join(' ');
+    const lo = convertIngredientLine(rangeTok[1] + ' ' + rest, targetUnit);
+    const hi = convertIngredientLine(rangeTok[2] + ' ' + rest, targetUnit);
+    if (lo.isConverted || hi.isConverted) {
+      const namePart = tokens.slice(2).join(' ');
+      const stripName = (t: string) => (namePart && t.endsWith(' ' + namePart) ? t.slice(0, -(namePart.length + 1)) : t);
+      return {
+        convertedText: stripName(lo.convertedText) + '-' + stripName(hi.convertedText) + (namePart ? ' ' + namePart : ''),
+        isConverted: true,
+        note: 'במקור: ' + cleanedLine,
+      };
+    }
+    return { convertedText: displayLine, isConverted: false };
+  }
+  if (/^-/.test(tokens[0]) || /^0(?:[.,]0+)?$/.test(tokens[0]) || /^\d+\/0$/.test(tokens[0])) {
     return { convertedText: displayLine, isConverted: false };
   }
 
@@ -352,6 +377,11 @@ export function convertIngredientLine(
       'חצי': 0.5,
       'רבע': 0.25,
       'שליש': 1 / 3,
+      half: 0.5,
+      quarter: 0.25,
+      third: 1 / 3,
+      one: 1,
+      two: 2,
     };
     if (wordQualifiers[tokens[0]] !== undefined) {
       const unitAt1 = matchUnitWord(tokens[1]);
@@ -359,13 +389,14 @@ export function convertIngredientLine(
         amount = wordQualifiers[tokens[0]];
         unitTokenIndex = 1;
       }
-    } else if (matchUnitWord(tokens[0]) === 'pinch') {
+    } else if (matchUnitWord(tokens[0]) !== null) {
+      // כמות משתמעת: "כוס סוכר" / "cup sugar" = 1
       amount = 1;
       unitTokenIndex = 0;
     }
   }
 
-  if (amount === null || unitTokenIndex === -1) {
+  if (amount === null || !Number.isFinite(amount) || amount <= 0 || unitTokenIndex === -1) {
     return { convertedText: displayLine, isConverted: false };
   }
 

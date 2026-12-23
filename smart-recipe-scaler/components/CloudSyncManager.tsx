@@ -46,9 +46,9 @@ function normalizeEntries(raw: Record<string, string> | null | undefined): Recor
   if (!raw || typeof raw !== 'object') return normalized;
   const sortedKeys = Object.keys(raw).sort();
   for (const k of sortedKeys) {
-    if (!k || META_KEYS.has(k) || k.startsWith('__next') || k.startsWith('ally-')) continue;
+    if (!['smart_recipe_scaler_book_v1', 'smart_recipe_grocery_recipes_v1', 'vault_show_starred_cat', 'vault_keep_starred_regular', 'vault_per_star_keep_regular'].includes(k)) continue;
     const v = raw[k];
-    if (typeof v === 'string') {
+    if (typeof v === 'string' && v.length <= 5000000) {
       normalized[k] = v;
     }
   }
@@ -223,7 +223,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
       const existingKeys: string[] = [];
       for (let i = 0; i < window.localStorage.length; i++) {
         const k = window.localStorage.key(i);
-        if (k && !META_KEYS.has(k) && !k.startsWith('__next') && !k.startsWith('ally-')) {
+        if (k && ['smart_recipe_scaler_book_v1', 'smart_recipe_grocery_recipes_v1', 'vault_show_starred_cat', 'vault_keep_starred_regular', 'vault_per_star_keep_regular'].includes(k)) {
           existingKeys.push(k);
         }
       }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo , useEffect } from 'react';
 import {
   DEFAULT_CATEGORIES,
   SavedRecipeItem,
@@ -314,12 +314,15 @@ export default function RecipeBookVault({
     [savedRecipes, showStarredCategory, keepStarredInRegularDefault, perStarKeepInRegular]
   );
 
-  const generatedDateLabel = useMemo(() => {
-    return new Date().toLocaleDateString('he-IL', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
+  const [generatedDateLabel, setGeneratedDateLabel] = useState<string>('');
+  useEffect(() => {
+    setGeneratedDateLabel(
+      new Date().toLocaleDateString('he-IL', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      })
+    );
   }, []);
 
   const availableCategories = useMemo(() => {

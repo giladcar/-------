@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { callGeminiWithRetryAndFallback } from '@/lib/geminiResilient';
 import { parseRecipeAndNotes } from '@/lib/smartRecipeParser';
+import { cleanDetectedRecipeTitle } from '@/lib/recipeEngine';
 
 export const maxDuration = 30;
 
@@ -23,6 +24,11 @@ const SYSTEM_PROMPT = [
   '- הערות, טיפים, המלצות והבהרות (כגון "אפשר להוסיף מים לפי הצורך", "לא צריכים להיות בתבשיל הרבה נוזלים", "רק לוודא שהוא לא מתייבש") שייכים לרשימת ההערות (notes).',
   '- בשלבי הכנה: אם יש חלוקה לחלקים או שיטות הכנה, הכנס את הכותרת כפריט נפרד במערך steps שמתחיל ב-"### ".',
   '- אל תכלול מספרי סידור (כמו "1." או "•") בתחילת השורות.',
+  '- הכותרת היא שם המתכון המדויק מהמקור בלבד — לעולם לא שורת מצרך (למשל לא "גרם קמח" ולא "g flour") ולא קיצור למילה אחת. אם אין כותרת, החזר מחרוזת ריקה.',
+  '- שמור כמויות בדיוק: עשרוניים 2.5 ו-0.5, פסיק עשרוני 2,5, שברים, טווחים 2-3, כמויות במילים (שלושת רבעי, חצי כוס, half cup, salt to taste) ומשקל בסוגריים.',
+  '- כותרות קבוצת מצרכים (לציפוי, להגשה, למילוי) יישארו ב-ingredients כ-"### כותרת" והמצרכים שאחריהן נשארים מצרכים.',
+  '- אל תמזג שלבים נפרדים. כלים (equipment) רק אם מופיעים במפורש — אל תמציא תבנית אפייה או כלי אחר.',
+  '- סנן האשטגים, תיוגים, לינק בביו ורעש חברתי. שורת זמן או טמפרטורה היא שלב, לא מצרך.',
 ].join('\n');
 
 interface IncomingImage {
@@ -49,13 +55,20 @@ function stripMarkdownFences(raw: string): string {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const rawText = typeof body?.text === 'string' ? body.text.trim() : '';
-    const rawImages: IncomingImage[] = Array.isArray(body?.images) ? body.images : [];
-
-    const validImages = rawImages.filter(
-      (img) => typeof img?.base64Data === 'string' && img.base64Data.trim().length > 20
-    );
+    const rawBody = await request.text();
+    if (new TextEncoder().encode(rawBody).byteLength > 12_000_000) {
+      return NextResponse.json({ error: 'הקלט גדול מדי לעיבוד.' }, { status: 413 });
+    }
+    const body = JSON.parse(rawBody);
+    const rawText = typeof body?.text === 'string' ? body.text.trim().slice(0, 60000) : '';
+    const rawImages: IncomingImage[] = Array.isArray(body?.images) ? body.images.slice(0, 3) : [];
+    const allowedMime = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif']);
+    const validImages = rawImages.filter((img) => {
+      if (typeof img?.base64Data !== 'string') return false;
+      const data = img.base64Data.replace(/^data:[^;]+;base64,/, '').trim();
+      return data.length > 20 && data.length <= 4_000_000 && /^[A-Za-z0-9+/=\s]+$/.test(data) &&
+        (typeof img.mimeType !== 'string' || allowedMime.has(img.mimeType.toLowerCase()));
+    });
 
     if (!rawText && validImages.length === 0) {
       return NextResponse.json(
@@ -87,8 +100,9 @@ export async function POST(request: NextRequest) {
         parts.push({
           inline_data: {
             mime_type:
-              typeof img.mimeType === 'string' && img.mimeType.startsWith('image/')
-                ? img.mimeType
+              typeof img.mimeType === 'string' &&
+              ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif'].includes(img.mimeType.toLowerCase())
+                ? img.mimeType.toLowerCase()
                 : 'image/jpeg',
             data: cleanBase64,
           },
@@ -137,7 +151,12 @@ export async function POST(request: NextRequest) {
       const equipment = cleanStringArray(parsed?.equipment);
       const steps = cleanStringArray(parsed?.steps);
       const notes = cleanStringArray(parsed?.notes);
-      const title = typeof parsed?.title === 'string' ? parsed.title.trim() : '';
+      let title = typeof parsed?.title === 'string' ? cleanDetectedRecipeTitle(parsed.title) : '';
+      const firstIng = ingredients.find((i) => !i.startsWith('###')) || '';
+      if (title === firstIng || /^(?:-?\d|חצי|רבע|half)\b/i.test(title) ||
+          /^(?:\d+(?:[.,]\d+)?\s*)?(?:גרם|ק"ג|מ"ל|כוסות?|כפות?|כפיות?|g|kg|ml|l|cups?|tbsp|tsp)\s+/i.test(title)) {
+        title = '';
+      }
 
       if (ingredients.length === 0 && steps.length === 0 && notes.length === 0) {
         return NextResponse.json(
@@ -195,12 +214,17 @@ export async function POST(request: NextRequest) {
 
     const parsed = JSON.parse(cleanedJsonText);
 
-    const title =
-      typeof parsed?.title === 'string' && parsed.title.trim()
-        ? parsed.title.trim()
-        : fallback.title;
-    const ingredients = cleanStringArray(parsed?.ingredients);
-    const equipment = cleanStringArray(parsed?.equipment);
+    const ingredients = cleanStringArray(parsed?.ingredients).slice(0, 200);
+    let title = typeof parsed?.title === 'string' ? cleanDetectedRecipeTitle(parsed.title) : '';
+    const firstIng = ingredients.find((i) => !i.startsWith('###')) || '';
+    if (!title || title === firstIng || /^(?:-?\d|חצי|רבע|half)\b/i.test(title) ||
+        /^(?:\d+(?:[.,]\d+)?\s*)?(?:גרם|כוסות?|כפות?|כפיות?|g|kg|ml|cups?|tbsp|tsp)\s+/i.test(title)) {
+      title = fallback.title;
+    }
+    const equipment = cleanStringArray(parsed?.equipment).filter((e) => {
+      const noun = e.trim().split(/\s+/)[0];
+      return noun.length >= 3 && rawText.includes(noun);
+    });
     const steps = cleanStringArray(parsed?.steps);
     const notes = cleanStringArray(parsed?.notes);
 
