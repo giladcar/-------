@@ -255,6 +255,11 @@ function formatFractions(text: string): string {
       return prefix + (w > 0 ? String(w) + g : g);
     }
   );
+  // רווח אחרי גליף שבר לפני מילה: "½ כוס", "½ בצל", "2½ cups"
+  out = out.replace(/([½¾¼⅓⅔⅛])(?=[א-תA-Za-z])/g, '$1 ');
+  // "ל- 190 מעלות" / "ל190 מעלות" -> "ל־190 מעלות"
+  out = out.replace(/(^|\s)ל\s*[-–—]\s*(?=\d)/g, '$1ל־');
+  out = out.replace(/(^|\s)ל(?=\d{2,3}\s*מעלות)/g, '$1ל־');
   return out;
 }
 
@@ -345,8 +350,17 @@ function recipeEquipment(rec: SavedRecipeItem, fallbackSteps: string[]): string[
   }
   if (list.length === 0 && rec.rawSteps) {
     const lines = rec.rawSteps.split('\n').map((s) => s.trim());
+    const inline = lines
+      .map((l) => l.match(/^(?:כלים|ציוד|כלים וציוד)\s*[:\-]\s*(.+)$/))
+      .find(Boolean);
+    if (inline) {
+      list = inline[1]
+        .split(/[,،;•·]/)
+        .map((x) => x.trim().replace(/^[•\-*]\s*/, '').replace(/\.$/, '').trim())
+        .filter(Boolean);
+    }
     const start = lines.findIndex((l) => /^(?:כלים|ציוד|כלים וציוד)\s*:?$/.test(l));
-    if (start >= 0) {
+    if (list.length === 0 && start >= 0) {
       for (const l of lines.slice(start + 1)) {
         if (!l) {
           if (list.length > 0) break;
@@ -365,6 +379,10 @@ function recipeEquipment(rec: SavedRecipeItem, fallbackSteps: string[]): string[
 
 // אם סעיף הכלים תקוע בתוך השלבים, לא להציג אותו גם כשלב ממוספר.
 function removeEquipmentSection(steps: string[], equipment: string[]): string[] {
+  // שורת "כלים: קערה, סכין" בתוך השלבים לא מוצגת כשלב ממוספר
+  steps = steps.filter(
+    (l) => !/^(?:כלים|ציוד|כלים וציוד)\s*[:\-]\s*.+$/.test(l.trim())
+  );
   const idx = steps.findIndex((l) => /^(?:כלים|ציוד|כלים וציוד)\s*:?$/.test(l.trim()));
   if (idx < 0) return steps;
   const equipSet = new Set(equipment.map((e) => e.trim()));

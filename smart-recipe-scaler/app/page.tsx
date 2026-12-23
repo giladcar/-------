@@ -131,6 +131,11 @@ function toFractionGlyphs(text: string): string {
     if (!g) return m;
     return Number(w) > 0 ? w + g : g;
   });
+  // רווח אחרי גליף שבר לפני מילה: "½ כוס", "½ בצל", "2½ cups"
+  out = out.replace(/([½¼¾⅓⅔⅛⅜⅝⅞])(?=[א-תA-Za-z])/g, '$1 ');
+  // "ל- 190 מעלות" / "ל190 מעלות" -> "ל־190 מעלות"
+  out = out.replace(/(^|\s)ל\s*[-–—]\s*(?=\d)/g, '$1ל־');
+  out = out.replace(/(^|\s)ל(?=\d{2,3}\s*מעלות)/g, '$1ל־');
   return out;
 }
 
@@ -357,7 +362,7 @@ import { startLiveBookSync, BOOK_REMOTE_UPDATED_EVENT, BOOK_SYNC_STATUS_EVENT, L
 import { SavedGroceryRecipe } from '@/lib/groceryAndPrep';
 import { parseRecipeAndNotes, extractRecipeYield } from '@/lib/smartRecipeParser';
 import RecipeScreenshotsImporter, { StructuredImageResult } from '@/components/RecipeScreenshotsImporter';
-import RecipeBookVault from '@/components/RecipeBookVault';
+import RecipeBookVault, { countRecipesInBook } from '@/components/RecipeBookVault';
 import { GlobalUnitBar, IngredientUnitSelect } from '@/components/UnitConversionControls';
 import PrepChecklistCard from '@/components/PrepChecklistCard';
 import SmartGroceryDrawer from '@/components/SmartGroceryDrawer';
@@ -655,15 +660,16 @@ export default function Home() {
     window.addEventListener(BOOK_REMOTE_UPDATED_EVENT, handleRemoteBookUpdated);
     window.addEventListener(BOOK_SYNC_STATUS_EVENT, handleBookSyncStatus);
     const stopLiveBookSync = startLiveBookSync();
-    // מונה הספר במסך הבית: טעינה חוזרת קצרה אחרי ההפעלה כדי לא להיתקע על 0 במרוץ סנכרון
-    const reloadTimers = [300, 1000, 2500].map((ms) =>
+    // מונה הספר: הטעינה המקומית היא המקור המיידי ברענון; בדיקה חוזרת אחת קצרה
+    // למרוץ סנכרון, ואז מציגים מונה אחד יציב בלי הבהוב ובלי קפיצה מאוחרת.
+    const reloadTimers = [
       setTimeout(() => {
         const fresh = loadSavedRecipes();
         setSavedRecipes((prev) => (fresh.length !== prev.length ? fresh : prev));
-      }, ms)
-    );
-    // אם לא הגיע אירוע סנכרון, מציגים את המונה אחרי שהטעינות החוזרות הסתיימו
-    const bookReadyTimer = setTimeout(() => setBookCountReady(true), 2600);
+        setBookCountReady(true);
+      }, 350),
+    ];
+    const bookReadyTimer = setTimeout(() => setBookCountReady(true), 900);
 
     return () => {
       reloadTimers.forEach(clearTimeout);
@@ -1917,7 +1923,8 @@ export default function Home() {
       dir="rtl"
       className={
         'min-h-screen overflow-x-hidden font-sans transition-colors ' +
-        (deviceType === 'mobile' ? 'p-2.5 pb-32 ' : deviceType === 'tablet' ? 'p-4 pb-32 ' : 'p-5 md:p-7 pb-32 ') +
+        (deviceType === 'mobile' ? 'p-2.5 ' : deviceType === 'tablet' ? 'p-4 ' : 'p-5 md:p-7 ') +
+        'pb-bottom-bar ' +
         (darkMode ? 'bg-gradient-to-b from-slate-950 via-[#0B1120] to-slate-950 text-slate-100' : 'bg-gradient-to-b from-[#FAF7F2] via-[#F5EFE6] to-[#EFE8DC] text-stone-900')
       }
     >
@@ -1930,7 +1937,7 @@ export default function Home() {
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 sm:gap-2">
-                <h1 className={'text-sm sm:text-lg font-black tracking-tight truncate ' + labelTitleClass}>
+                <h1 title="ממיר ומנהל מתכונים חכם" className={'text-sm sm:text-lg font-black tracking-tight truncate ' + labelTitleClass}>
                   ממיר ומנהל מתכונים חכם
                 </h1>
                 <span
@@ -2010,9 +2017,9 @@ export default function Home() {
               onClick={() => setDarkMode((prev) => !prev)}
               aria-label="החלף ערכת נושא"
               className={
-                'px-2.5 sm:px-3 py-2 rounded-xl text-base leading-none font-bold border-2 transition-colors cursor-pointer shadow-sm ' +
+                'min-w-11 min-h-11 px-2.5 sm:px-3 py-2 rounded-xl text-base leading-none font-bold border-2 transition-colors cursor-pointer shadow-sm flex items-center justify-center ' +
                 (darkMode
-                  ? 'bg-amber-400 border-amber-200 text-slate-950 hover:bg-amber-300 shadow-amber-400/40'
+                  ? 'bg-slate-800 border-amber-300 text-amber-300 hover:bg-slate-700 shadow-amber-400/40'
                   : 'bg-slate-900 border-slate-700 text-amber-300 hover:bg-slate-800')
               }
             >
@@ -2024,10 +2031,10 @@ export default function Home() {
         {/* פאנל ספר מתכונים או סנכרון שנפתח מתוך הסרגל העליון */}
         {/* מסך פתיחה — תמונה 1: מה תרצה לעשות? */}
         {appScreen === 'home' && (
-          <section dir="rtl" className={PAPER_FRAME + ' my-4 sm:my-6 px-6 py-16 sm:px-12 sm:py-24 text-center'}>
+          <section dir="rtl" className={PAPER_FRAME + ' my-4 sm:my-6 px-5 py-14 sm:px-12 sm:py-24 text-center'}>
             <PaperCorners />
             <div className="relative max-w-xl mx-auto space-y-10 sm:space-y-12">
-              <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-[#14532d]">מה תרצה לעשות?</h2>
+              <h2 className="text-[clamp(1.9rem,9vw,3rem)] font-black tracking-tight text-[#14532d] break-words">מה תרצה לעשות?</h2>
               <div className="space-y-5 sm:space-y-7">
                 <button
                   type="button"
@@ -2038,10 +2045,12 @@ export default function Home() {
                   <span className="text-xl sm:text-2xl font-black">ספר המתכונים</span>
                   <span className="text-xs sm:text-sm font-semibold text-[#14532d]/70">
                     {!bookCountReady
-                      ? 'צפייה בכל המתכונים השמורים'
-                      : savedRecipes.length === 1
-                      ? 'צפייה במתכון אחד שמור'
-                      : 'צפייה בכל המתכונים השמורים (' + savedRecipes.length + ')'}
+                      ? 'צפייה בספר המתכונים'
+                      : countRecipesInBook(savedRecipes) === 0
+                      ? 'עדיין אין מתכונים בספר'
+                      : countRecipesInBook(savedRecipes) === 1
+                      ? 'מתכון אחד בספר'
+                      : countRecipesInBook(savedRecipes) + ' מתכונים בספר'}
                   </span>
                 </button>
                 <button
@@ -2060,7 +2069,7 @@ export default function Home() {
 
         {/* מסך הזנת מתכון חדש — תמונה 2 */}
         {appScreen === 'new' && (
-          <section dir="rtl" className={PAPER_FRAME + ' my-4 sm:my-6 px-6 py-14 sm:px-12 sm:py-20 text-center'}>
+          <section dir="rtl" className={PAPER_FRAME + ' my-4 sm:my-6 px-5 py-12 sm:px-12 sm:py-20 text-center'}>
             <PaperCorners />
             <div className="relative max-w-xl mx-auto space-y-10 sm:space-y-12">
               <div className="relative">
@@ -2068,11 +2077,11 @@ export default function Home() {
                   type="button"
                   aria-label="חזרה לבית"
                   onClick={() => { setCookingMode(false); setAppScreen('home'); }}
-                  className="absolute right-0 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full border-2 border-[#14532d] text-[#14532d] text-2xl font-black flex items-center justify-center hover:bg-[#f3ecd9] cursor-pointer"
+                  className="absolute right-0 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full border-2 border-[#14532d] text-[#14532d] text-2xl font-black flex items-center justify-center hover:bg-[#f3ecd9] cursor-pointer"
                 >
                   ›
                 </button>
-                <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-[#14532d] px-12">הזנת מתכון חדש</h2>
+                <h2 className="text-[clamp(1.7rem,8vw,2.25rem)] font-black tracking-tight text-[#14532d] px-12 break-words">הזנת מתכון חדש</h2>
               </div>
               <div className="space-y-5 sm:space-y-7">
                 <button
@@ -2495,13 +2504,14 @@ export default function Home() {
                 <div className={'relative border-2 px-4 py-4 sm:px-6 text-center ' + (darkMode ? 'border-[#2a9d8f]/70 shadow-[inset_0_0_0_4px_#12291f,inset_0_0_0_5.5px_rgba(232,162,180,0.55)]' : 'border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4]')}>
                   <LeafMark className="absolute -top-3 right-3 w-9 opacity-90" />
                   <label className={'text-lg sm:text-xl font-black block mb-2.5 ' + (darkMode ? 'text-emerald-100' : 'text-[#14532d]')}>שם המתכון</label>
-                  <input
-                    type="text"
+                  <textarea
+                    rows={2}
                     dir="auto"
                     value={recipeName}
-                    onChange={(e) => setRecipeName(e.target.value)}
+                    title={recipeName}
+                    onChange={(e) => setRecipeName(e.target.value.replace(/\n/g, ' '))}
                     placeholder="הקלד את שם המתכון..."
-                    className={'w-full px-3.5 py-2.5 rounded-xl border-2 text-center text-sm font-bold ' + (darkMode ? 'bg-slate-800/85 border-[#2a9d8f]/60 text-slate-100 placeholder-slate-400 focus:outline-none focus:border-[#e8a2b4]' : 'bg-[#fdfaf1] border-[#14532d]/70 text-[#173d2a] placeholder-[#14532d]/40 focus:outline-none focus:border-[#2a9d8f]')}
+                    className={'w-full px-3.5 py-2.5 rounded-xl border-2 text-center text-[clamp(0.875rem,4vw,1rem)] font-bold resize-none break-words ' + (darkMode ? 'bg-slate-800/85 border-[#2a9d8f]/60 text-slate-100 placeholder-slate-400 focus:outline-none focus:border-[#e8a2b4]' : 'bg-[#fdfaf1] border-[#14532d]/70 text-[#173d2a] placeholder-[#14532d]/40 focus:outline-none focus:border-[#2a9d8f]')}
                   />
                 </div>
 
@@ -2653,14 +2663,15 @@ export default function Home() {
                       <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-white flex items-center justify-center text-sm shadow-sm shrink-0">
                         ✨
                       </span>
-                      <input
-                        type="text"
+                      <textarea
+                        rows={2}
                         dir="auto"
                         value={recipeName}
-                        onChange={(e) => setRecipeName(e.target.value)}
+                        title={recipeName}
+                        onChange={(e) => setRecipeName(e.target.value.replace(/\n/g, ' '))}
                         placeholder="הוסף שם למתכון..."
                         className={
-                          'flex-1 min-w-[150px] px-3.5 py-2 rounded-xl border-2 text-base font-black text-center ' +
+                          'flex-1 min-w-[130px] px-3.5 py-2 rounded-xl border-2 text-[clamp(0.95rem,4.5vw,1rem)] font-black text-center resize-none break-words ' +
                           (darkMode
                             ? 'bg-slate-800 border-[#2a9d8f]/70 text-emerald-50 shadow-[inset_0_0_0_3px_rgba(18,41,31,1),inset_0_0_0_4px_rgba(232,162,180,0.5)]'
                             : 'bg-[#fdfaf1] border-[#14532d] text-[#14532d] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4]')
@@ -2938,8 +2949,8 @@ export default function Home() {
                                 onClick={() => setCheckedItems((p) => ({ ...p, [stepKey]: !p[stepKey] }))}
                                 className="flex items-start gap-2.5 cursor-pointer"
                               >
-                                <span className={'text-base font-black shrink-0 mt-0.5 min-w-7 text-center ' + (darkMode ? 'text-emerald-100' : 'text-[#14532d]')}>
-                                  .{entry.stepNumber}
+                                <span dir="ltr" className={'text-base font-black shrink-0 mt-0.5 min-w-7 text-center [unicode-bidi:isolate] ' + (darkMode ? 'text-emerald-100' : 'text-[#14532d]')}>
+                                  {entry.stepNumber}.
                                 </span>
                                 <p
                                   dir={isEnglishDominant(entry.text) ? 'ltr' : undefined}
@@ -3324,21 +3335,21 @@ export default function Home() {
           <nav
             dir="rtl"
             aria-label="פעולות מתכון"
-            className="fixed bottom-0 inset-x-0 z-40 border-t-2 border-[#14532d]/70 bg-[#fdfaf1]/95 backdrop-blur px-2 py-2.5 sm:px-4 sm:py-3 shadow-[0_-6px_24px_rgba(20,83,45,0.14)]"
+            className="fixed bottom-0 inset-x-0 z-40 border-t-2 border-[#14532d]/70 bg-[#fdfaf1]/95 backdrop-blur px-2 pt-2.5 bottom-bar-safe sm:px-4 sm:pt-3 shadow-[0_-6px_24px_rgba(20,83,45,0.14)]"
           >
-            <div className="max-w-5xl mx-auto flex items-stretch gap-1.5 sm:gap-3 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="max-w-5xl mx-auto grid grid-cols-2 sm:flex items-stretch gap-1.5 sm:gap-3">
               <button
                 type="button"
                 disabled={!hasRecipeContent}
                 onClick={openSaveToBookModal}
-                className="flex-1 min-w-[8.5rem] px-3 py-2.5 sm:py-3 rounded-full bg-[#14532d] hover:bg-[#0e3d21] disabled:opacity-40 text-white font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+                className="flex-1 min-w-0 min-h-11 px-2 py-2.5 sm:px-3 sm:py-3 rounded-full bg-[#14532d] hover:bg-[#0e3d21] disabled:opacity-40 text-white font-extrabold text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight"
               >
                 📚 שמירה בספר המתכונים
               </button>
               <button
                 type="button"
                 onClick={() => setIsGroceryOpen(true)}
-                className="flex-1 min-w-[7rem] px-3 py-2.5 sm:py-3 rounded-full bg-[#f4a7b9] hover:bg-[#ef93aa] text-[#5b1f30] font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+                className="flex-1 min-w-0 min-h-11 px-2 py-2.5 sm:px-3 sm:py-3 rounded-full bg-[#f4a7b9] hover:bg-[#ef93aa] text-[#5b1f30] font-extrabold text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight"
               >
                 🛒 רשימת קניות{groceryRecipes.length > 0 ? ' (' + groceryRecipes.length + ')' : ''}
               </button>
@@ -3346,7 +3357,7 @@ export default function Home() {
                 type="button"
                 onClick={handleToggleCookingMode}
                 className={
-                  'flex-1 min-w-[7rem] px-3 py-2.5 sm:py-3 rounded-full font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer whitespace-nowrap ' +
+                  'flex-1 min-w-0 min-h-11 px-2 py-2.5 sm:px-3 sm:py-3 rounded-full font-extrabold text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight ' +
                   (cookingMode ? 'bg-[#14532d] text-white ring-2 ring-[#2a9d8f]' : 'bg-[#2a9d8f] hover:bg-[#238578] text-white')
                 }
               >
@@ -3356,7 +3367,7 @@ export default function Home() {
                 type="button"
                 onClick={() => setIsCookSettingsOpen((prev) => !prev)}
                 aria-label="המרות ועוד"
-                className="flex-1 min-w-[7rem] px-3 py-2.5 sm:py-3 rounded-full bg-[#fdfaf1] hover:bg-[#f3ecd9] border-2 border-[#14532d] text-[#14532d] font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
+                className="flex-1 min-w-0 min-h-11 px-2 py-2.5 sm:px-3 sm:py-3 rounded-full bg-[#fdfaf1] hover:bg-[#f3ecd9] border-2 border-[#14532d] text-[#14532d] font-extrabold text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight flex items-center justify-center gap-1.5 flex-wrap"
               >
                 <span>⚙️</span>
                 <span>המרות ועוד</span>
@@ -3410,7 +3421,7 @@ export default function Home() {
                         setShowAirFryer(false);
                       }}
                       className={
-                        'px-2.5 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer ' +
+                        'px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer whitespace-nowrap shrink-0 min-h-11 ' +
                         (darkMode
                           ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
                           : 'bg-stone-100 border-stone-300 text-stone-700 hover:bg-stone-200')
@@ -3424,7 +3435,7 @@ export default function Home() {
                       onClick={() => setIsCookSettingsOpen(false)}
                       aria-label="סגור הגדרות"
                       className={
-                        'w-8 h-8 rounded-xl border font-black text-xs flex items-center justify-center cursor-pointer ' +
+                        'w-11 h-11 rounded-xl border font-black text-xs flex items-center justify-center cursor-pointer shrink-0 ' +
                         (darkMode
                           ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
                           : 'bg-stone-100 border-stone-300 text-stone-700 hover:bg-stone-200')
@@ -3489,7 +3500,7 @@ export default function Home() {
                             type="button"
                             onClick={() => applyCookScaleMultiplier(mult)}
                             className={
-                              'px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ' +
+                              'min-w-11 min-h-11 px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ' +
                               (isActive
                                 ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white border-orange-500 shadow-xs'
                                 : darkMode

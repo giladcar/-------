@@ -243,6 +243,16 @@ function parseFractionNumberDetailed(raw: string): ParsedNumberResult {
     return { value: wordValue };
   }
 
+  // "2 וחצי" / "שלוש וחצי" / "2 and a half" = מספר שלם + חצי
+  const andHalf = cleaned.match(/^(.+?)\s+(?:וחצי|and\s+a\s+half)$/i);
+  if (andHalf) {
+    const base = parseFractionNumberDetailed(andHalf[1].trim());
+    if (base.value !== null && Number.isFinite(base.value) && !base.invalidReason) {
+      return { value: base.value + 0.5 };
+    }
+    if (base.invalidReason) return base;
+  }
+
   for (const [char, val] of Object.entries(unicodeFractions)) {
     if (cleaned.includes(char)) {
       const prefix = cleaned.replace(char, '').trim();
@@ -392,7 +402,7 @@ export function normalizeGroupHeading(raw: string): string | null {
 }
 
 const INGREDIENT_START_RE =
-  /^(?:-?\d+(?:[.,]\d+)?(?:\s*\/\s*\d+)?(?:\s*[-–—]\s*-?\d+(?:[.,]\d+)?)?|\d+\s*[½⅓⅔¼¾⅛]|[½⅓⅔¼¾⅛]|חצי|רבע|שליש|שלושת\s+רבעי|שלושה\s+רבעים|שני\s+שלישים|שני\s+שליש|אחד\s+וחצי|אחת\s+וחצי|אחד|אחת|שניים|שתיים|שני|שתי|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|כוסות|כוס|כפות|כף|כפיות|כפית|גרם|גרמים|קילו|ק"ג|מ"ל|מל|ליטר|חבילות|חבילה|קופסאות|קופסה|פחיות|פחית|יחידות|קורט|קמצוץ|קמצוצים|צרור|גביע|מיכל|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten|cups?|tbsp|tablespoons?|tsp|teaspoons?|grams?|kg|ml|liters?|pinch(?:es)?|cans?|packages?|slices?|cloves?)(?:\s|$|[*xX×]|\d|g\b|kg\b|ml\b)/i;
+  /^(?:-?\d+(?:[.,]\d+)?\s+(?:וחצי|and\s+a\s+half)|(?:אחד|אחת|שניים|שתיים|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר)\s+וחצי|-?\d+(?:[.,]\d+)?(?:\s*\/\s*\d+)?(?:\s*[-–—]\s*-?\d+(?:[.,]\d+)?)?|\d+\s*[½⅓⅔¼¾⅛]|[½⅓⅔¼¾⅛]|חצי|רבע|שליש|שלושת\s+רבעי|שלושה\s+רבעים|שני\s+שלישים|שני\s+שליש|אחד\s+וחצי|אחת\s+וחצי|אחד|אחת|שניים|שתיים|שני|שתי|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|כוסות|כוס|כפות|כף|כפיות|כפית|גרם|גרמים|קילו|ק"ג|מ"ל|מל|ליטר|חבילות|חבילה|קופסאות|קופסה|פחיות|פחית|יחידות|קורט|קמצוץ|קמצוצים|צרור|גביע|מיכל|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten|cups?|tbsp|tablespoons?|tsp|teaspoons?|grams?|kg|ml|liters?|pinch(?:es)?|cans?|packages?|slices?|cloves?)(?:\s|$|[*xX×]|\d|g\b|kg\b|ml\b)/i;
 
 /** מצרך בלי כמות מפורשת שנשאר מצרך (לא שלב ולא נעלם), בלי להמציא מספר. */
 export function isNoQuantityIngredientLine(line: string): boolean {
@@ -467,11 +477,13 @@ export function splitGroupHeadingIngredientLine(line: string): string[] | null {
   const noColon = body.match(
     /^(לציפוי|להגשה|לרוטב|לבצק|למילוי|למלית|לקרם|לקישוט|לבסיס|לתחתית|לגנאש|לסירופ|לזיגוג|for\s+the\s+(?:frosting|glaze|topping|filling|sauce|serving|dough|base|ganache))\s+(.+)$/i
   );
-  if (noColon && looksLikeIngredientRemainder(noColon[2], true)) {
+  // בלי נקודתיים מפצלים רק אם ההמשך באמת מתחיל כמצרך (כמות/יחידה/מצרך בלי כמות),
+  // כדי שכותרת רב־מילית כמו "לבצק הארוך" לא תתפצל לכותרת "לבצק" ומצרך "הארוך".
+  // וכשיש ### מפורש זו כותרת שלמה — לא מפצלים בכלל.
+  if (!hadHashes && noColon && looksLikeIngredientRemainder(noColon[2], false)) {
     const heading = normalizeGroupHeading(noColon[1]);
     if (heading) return ['### ' + heading, cleanRecipeLinePrefix(noColon[2])];
   }
-  void hadHashes;
   return null;
 }
 
@@ -686,6 +698,39 @@ function scaleEmbeddedParentheticalWeights(text: string, factor: number): string
   });
 }
 
+/**
+ * מכפיל גם כמות שנייה באותה שורת מצרך, מחוץ לסוגריים:
+ * "2 כוסות קמח ו-3 כפות דבש" x2 -> הכמות השנייה הופכת ל-6 כפות.
+ * לא נוגע בזמנים/טמפרטורות (רק יחידות מצרך) ולא בסוגריים (מטופלים בנפרד).
+ */
+function scaleEmbeddedQuantities(text: string, factor: number): string {
+  if (!Number.isFinite(factor) || Math.abs(factor - 1) < 0.001) return text;
+  const numToken =
+    '(?:\\d+\\s+\\d+/\\d+|\\d+/\\d+|\\d+(?:[.,]\\d+)?\\s+(?:וחצי|and\\s+a\\s+half)|\\d+\\s*[½⅓⅔¼¾⅛]|\\d+(?:[.,]\\d+)?|[½⅓⅔¼¾⅛]|חצי|רבע|שליש)';
+  const unitToken =
+    '(?:כוסות|כוס|כפות|כף|כפיות|כפית|גרם|גרמים|קילו|ק"ג|מ"ל|מל|ליטר|חבילות|חבילה|קופסאות|קופסה|פחיות|פחית|קמצוץ|קורט|cups?|tbsp|tablespoons?|tsp|teaspoons?|grams?|kg|ml|liters?)';
+  const re = new RegExp(
+    '(?<![\\d.,/])(' + numToken + ')\\s*(' + unitToken + ')(?=$|\\s|[^a-zA-Zא-ת])',
+    'gi'
+  );
+  const scaleSegment = (segment: string): string =>
+    segment
+      .replace(re, (full: string, numStr: string, unitStr: string) => {
+      const parsed = parseFractionNumberDetailed(numStr.trim());
+      if (parsed.value === null || parsed.invalidReason || parsed.value <= 0) return full;
+      const scaled = parsed.value * factor;
+      const pluralUnit = formatPluralUnit(scaled, unitStr.toLowerCase()) || unitStr;
+        return formatCleanNumber(scaled) + ' ' + pluralUnit;
+      })
+      // "וחצי כוס" שהוכפלה לא תהפוך ל"ו1 כוס" אלא ל"ו-1 כוס"
+      .replace(/(^|[\s,])ו(?=\d)/g, '$1ו-');
+  // רק מחוץ לסוגריים
+  return text
+    .split(/(\([^)]*\))/g)
+    .map((seg) => (seg.startsWith('(') ? seg : scaleSegment(seg)))
+    .join('');
+}
+
 export function parseAndScaleLine(
   line: string,
   scaleFactor: number,
@@ -749,7 +794,7 @@ export function parseAndScaleLine(
   const unitsPattern = sortedUnits.map((u) => u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
 
   const singleNumToken =
-    '(?:אחד וחצי|אחת וחצי|שניים וחצי|שתיים וחצי|שלושת רבעי|שלושה רבעים|שני שלישים|שני שליש|one and a half|two and a half|חצי|רבע|שליש|אחד|אחת|שניים|שתיים|שני|שתי|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten|-?\\d+\\s*[½⅓⅔¼¾⅛]|-?\\d+\\s+\\d+\\/\\d+|-?\\d+\\/\\d+|-?\\d+(?:[.,]\\d+)?|[½⅓⅔¼¾⅛])';
+    '(?:-?\\d+(?:[.,]\\d+)?\\s+(?:וחצי|and\\s+a\\s+half)|(?:אחד|אחת|שניים|שתיים|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר)\\s+וחצי|(?:one|two|three|four|five|six|seven|eight|nine|ten)\\s+and\\s+a\\s+half|אחד וחצי|אחת וחצי|שניים וחצי|שתיים וחצי|שלושת רבעי|שלושה רבעים|שני שלישים|שני שליש|חצי|רבע|שליש|אחד|אחת|שניים|שתיים|שני|שתי|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten|-?\\d+\\s*[½⅓⅔¼¾⅛]|-?\\d+\\s+\\d+\\/\\d+|-?\\d+\\/\\d+|-?\\d+(?:[.,]\\d+)?|[½⅓⅔¼¾⅛])';
 
   // 1. בדיקת טווח כמויות: למשל "2-3 ביצים" או "2-3 apples" או "100-150g flour"
   const rangeRegex = new RegExp(
@@ -767,7 +812,10 @@ export function parseAndScaleLine(
     const minParsed = parseFractionNumberDetailed(rangeMatch[1]);
     const maxParsed = parseFractionNumberDetailed(rangeMatch[2]);
     const rawUnit = rangeMatch[3] ? rangeMatch[3].toLowerCase() : null;
-    const ingName = scaleEmbeddedParentheticalWeights(rangeMatch[4].trim(), safeScale);
+    const ingName = scaleEmbeddedQuantities(
+      scaleEmbeddedParentheticalWeights(rangeMatch[4].trim(), safeScale),
+      safeScale
+    );
 
     if (minParsed.invalidReason || maxParsed.invalidReason || minParsed.value === null || maxParsed.value === null) {
       const reason = minParsed.invalidReason || maxParsed.invalidReason || 'טווח כמויות לא תקין';
@@ -877,7 +925,10 @@ export function parseAndScaleLine(
 
   const rawAmount = match[1];
   const rawUnit = match[2] ? match[2].toLowerCase() : null;
-  let ingredientName = scaleEmbeddedParentheticalWeights(match[3].trim(), safeScale)
+  let ingredientName = scaleEmbeddedQuantities(
+    scaleEmbeddedParentheticalWeights(match[3].trim(), safeScale),
+    safeScale
+  )
     .replace(/\(\s*~\s*[\d,]+(?:\.\d+)?\s*(?:גרם|g)\s*(?:,\s*הערכה)?\s*\)/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
@@ -1379,6 +1430,11 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
       section = 'ingredients';
       inIngredientGroup = true;
       ingredients.push(groupSplit[0], groupSplit[1]);
+      continue;
+    }
+
+    // שורת "כלים: ..." אינה שלב ואינה מצרך (הכלים מחולצים ב-parser)
+    if (/^(?:כלים|ציוד|כלים וציוד|equipment|tools)\s*[:\-]\s*.+$/i.test(rawLine)) {
       continue;
     }
 

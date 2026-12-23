@@ -58,10 +58,10 @@ export default function PrepChecklistCard({
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="font-bold text-sm flex items-center gap-1.5">
-            <span>🔪 אינדקס הכנות מקדימות (Mise en Place)</span>
+            <span>🔪 אינדקס הכנות מקדימות <bdi dir="ltr">(Mise en Place)</bdi></span>
           </h3>
           <p className={'text-[11px] ' + (darkMode ? 'text-sky-300/80' : 'text-sky-700')}>
-            הכן מראש לפני הדלקת הכיריים כדי לא להיתקע באמצע הבישול ({completedCount}/{prepTasks.length})
+            הכן מראש לפני הדלקת הכיריים כדי לא להיתקע באמצע הבישול (<bdi>{completedCount}/{prepTasks.length}</bdi>)
           </p>
         </div>
 
@@ -69,7 +69,7 @@ export default function PrepChecklistCard({
           type="button"
           onClick={() => setCollapsed((c) => !c)}
           className={
-            'px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer ' +
+            'px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer shrink-0 whitespace-nowrap min-h-11 ' +
             (darkMode
               ? 'bg-slate-800 border-slate-700 text-sky-300 hover:bg-slate-700'
               : 'bg-white border-sky-200 text-sky-800 hover:bg-sky-100')

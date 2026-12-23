@@ -42,10 +42,10 @@ const UNIT_WORDS =
   '(?:כוסות|כוס|כפות|כף|כפיות|כפית|גרם|גרמים|ג׳|ג\'|קילו|ק"ג|קג|מ"ל|מל|ליטר|חבילות|חבילה|חב׳|שקיות|שקית|קופסאות|קופסת|קופסה|פחיות|פחית|יחידות|יחידה|יח׳|פרוסות|פרוסה|שיני|שיניים|שן|ענפי|ענף|צרור|קורט|קמצוץ|קמצוצים|חופן|גביעי|גביע|מיכל|מיכלי|קוביות|מקלות|cups?|tbsp|tablespoons?|tsp|teaspoons?|grams?|gr|g|kg|kilograms?|ml|milliliters?|liters?|l|oz|ounces?|lbs?|pounds?|pinch|pinches|cloves?|cans?|packages?|slices?|pieces?)';
 
 const NUMBER_WORDS =
-  '(?:-?\\d+\\s*[½⅓⅔¼¾⅛]|-?\\d+(?:[.,/]\\d+)?|[½⅓⅔¼¾⅛]|אחד\\s+וחצי|אחת\\s+וחצי|one\\s+and\\s+a\\s+half|two\\s+and\\s+a\\s+half|חצי|רבע|שליש|שלושת\\s+רבעי|שלושה\\s+רבעים|שני\\s+שלישים|שני\\s+שליש|אחד|אחת|שניים|שתיים|שני|שתי|שלוש|שלושה|ארבע|ארבעה|חמש|חמישה|שש|שישה|שבע|שבעה|שמונה|תשע|תשעה|עשר|עשרה|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten)';
+  '(?:-?\\d+(?:[.,]\\d+)?\\s+(?:וחצי|and\\s+a\\s+half)|(?:אחד|אחת|שניים|שתיים|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר)\\s+וחצי|(?:one|two|three|four|five|six|seven|eight|nine|ten)\\s+and\\s+a\\s+half|-?\\d+\\s*[½⅓⅔¼¾⅛]|-?\\d+(?:[.,/]\\d+)?|[½⅓⅔¼¾⅛]|אחד\\s+וחצי|אחת\\s+וחצי|חצי|רבע|שליש|שלושת\\s+רבעי|שלושה\\s+רבעים|שני\\s+שלישים|שני\\s+שליש|אחד|אחת|שניים|שתיים|שני|שתי|שלוש|שלושה|ארבע|ארבעה|חמש|חמישה|שש|שישה|שבע|שבעה|שמונה|תשע|תשעה|עשר|עשרה|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten)';
 
 const STANDALONE_EQUIPMENT_RE =
-  /^(?:(?:תנור|קיסם|רשת(?:\s+(?:צינון|קירור|אפייה))?|תבנית|סיר|מחבת|קערה|קערת|מטרפה|לקקן|מערוך|פומפייה|מסננת|קרש\s+חיתוך|מיקסר|בלנדר|מעבד\s+מזון|נייר\s+אפייה|נייר\s+סופג|רדיד\s+אלומיניום)(?:\s+[א-ת0-9*xX×"'-]+){0,5}|\d{2}\s*[*xX×]\s*\d{2}(?:\s*ס"מ)?)$/i;
+  /^(?:(?:תנור|קיסם|סכין|סכינים|רשת(?:\s+(?:צינון|קירור|אפייה))?|תבנית|סיר|מחבת|קערה|קערת|מטרפה|לקקן|מערוך|פומפייה|מסננת|קרש\s+חיתוך|מיקסר|בלנדר|מעבד\s+מזון|נייר\s+אפייה|נייר\s+סופג|רדיד\s+אלומיניום)(?:\s+[א-ת0-9*xX×"'-]+){0,5}|\d{2}\s*[*xX×]\s*\d{2}(?:\s*ס"מ)?)$/i;
 
 export function extractRecipeYield(rawText: string): string {
   const lines = rawText
@@ -196,7 +196,7 @@ function isEquipmentSpecLine(line: string): boolean {
   const startsWithTool = new RegExp(
     '^(?:' +
       NUMBER_WORDS +
-      '\\s+)?(?:תנור|קיסם|רשת|תבנית|תבניות|סיר|סירים|מחבת|מחבתות|קערה|קערות|קערת|מטרפה|בלון\\s+הקצפה|לקקן|מערוך|פומפייה|מסננת|קרש\\s+חיתוך|מיקסר|בלנדר|מעבד\\s+מזון|נייר\\s+אפייה|נייר\\s+סופג|רדיד\\s+אלומיניום)\\b',
+      '\\s+)?(?:תנור|קיסם|סכין|סכינים|רשת|תבנית|תבניות|סיר|סירים|מחבת|מחבתות|קערה|קערות|קערת|מטרפה|בלון\\s+הקצפה|לקקן|מערוך|פומפייה|מסננת|קרש\\s+חיתוך|מיקסר|בלנדר|מעבד\\s+מזון|נייר\\s+אפייה|נייר\\s+סופג|רדיד\\s+אלומיניום)\\b',
     'i'
   ).test(clean);
 
@@ -410,6 +410,8 @@ export function extractEquipmentFromText(text: string): string[] {
   const hebrewPatterns: Array<{ body: string; fallbackLabel?: string }> = [
     { body: 'תנור', fallbackLabel: 'תנור' },
     { body: 'קיסם', fallbackLabel: 'קיסם' },
+    { body: 'סכין(?:\\s+(?:חדה|גדולה|לחם|שף))?' },
+    { body: 'סכינים', fallbackLabel: 'סכין' },
     { body: 'רשת\\s+(?:צינון|קירור|אפייה)', fallbackLabel: 'רשת צינון' },
     { body: 'סיר\\s+(?:רחב\\s+ושטוח|רחב|גדול|בינוני|קטן|לחץ|סוטאז\'|סוטאז)' },
     { body: 'סיר', fallbackLabel: 'סיר' },
@@ -470,6 +472,7 @@ export function extractEquipmentFromText(text: string): string[] {
     { regex: /\bgraters?\b/gi, label: 'פומפייה' },
     { regex: /\boven\b/gi, label: 'תנור' },
     { regex: /\btoothpicks?\b/gi, label: 'קיסם' },
+    { regex: /\bknives\b|\bknife\b/gi, label: 'סכין' },
     { regex: /\b(?:wire|cooling)\s+rack\b/gi, label: 'רשת צינון' },
     { regex: /\bpaper\s+towels?\b/gi, label: 'נייר סופג' },
   ];
@@ -555,6 +558,18 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
 
     if (equipHeaderRe.test(cleanNoBullet)) {
       activeCustomSection = 'equipment';
+      continue;
+    }
+    const inlineEquip = cleanNoBullet.match(
+      /^(?:כלים|ציוד|כלים וציוד|equipment|tools)\s*[:\-]\s*(.+)$/i
+    );
+    if (inlineEquip) {
+      for (const tool of inlineEquip[1]
+        .split(/[,،;•·]|\s+ו(?=[א-ת])/)
+        .map((t) => t.trim().replace(/^[•\-*]\s*/, '').replace(/\.$/, '').trim())
+        .filter(Boolean)) {
+        if (!explicitEquipment.includes(tool)) explicitEquipment.push(tool);
+      }
       continue;
     }
     if (notesHeaderRe.test(cleanNoBullet)) {

@@ -167,6 +167,11 @@ function formatFractions(text: string): string {
       return prefix + (w > 0 ? String(w) + g : g);
     }
   );
+  // רווח אחרי גליף שבר לפני מילה: "½ כוס", "½ בצל", "2½ cups"
+  out = out.replace(/([½¾¼⅓⅔⅛])(?=[א-תA-Za-z])/g, '$1 ');
+  // "ל- 190 מעלות" / "ל190 מעלות" -> "ל־190 מעלות"
+  out = out.replace(/(^|\s)ל\s*[-–—]\s*(?=\d)/g, '$1ל־');
+  out = out.replace(/(^|\s)ל(?=\d{2,3}\s*מעלות)/g, '$1ל־');
   return out;
 }
 
@@ -257,8 +262,17 @@ function recipeEquipment(rec: SavedRecipeItem, fallbackSteps: string[]): string[
   }
   if (list.length === 0 && rec.rawSteps) {
     const lines = rec.rawSteps.split('\n').map((s) => s.trim());
+    const inline = lines
+      .map((l) => l.match(/^(?:כלים|ציוד|כלים וציוד)\s*[:\-]\s*(.+)$/))
+      .find(Boolean);
+    if (inline) {
+      list = inline[1]
+        .split(/[,،;•·]/)
+        .map((x) => x.trim().replace(/^[•\-*]\s*/, '').replace(/\.$/, '').trim())
+        .filter(Boolean);
+    }
     const start = lines.findIndex((l) => /^(?:כלים|ציוד|כלים וציוד)\s*:?$/.test(l));
-    if (start >= 0) {
+    if (list.length === 0 && start >= 0) {
       for (const l of lines.slice(start + 1)) {
         if (!l) {
           if (list.length > 0) break;
@@ -277,6 +291,10 @@ function recipeEquipment(rec: SavedRecipeItem, fallbackSteps: string[]): string[
 
 // אם סעיף הכלים תקוע בתוך השלבים, לא להציג אותו גם כשלב ממוספר.
 function removeEquipmentSection(steps: string[], equipment: string[]): string[] {
+  // שורת "כלים: קערה, סכין" בתוך השלבים לא מוצגת כשלב ממוספר
+  steps = steps.filter(
+    (l) => !/^(?:כלים|ציוד|כלים וציוד)\s*[:\-]\s*.+$/.test(l.trim())
+  );
   const idx = steps.findIndex((l) => /^(?:כלים|ציוד|כלים וציוד)\s*:?$/.test(l.trim()));
   if (idx < 0) return steps;
   const equipSet = new Set(equipment.map((e) => e.trim()));
@@ -357,6 +375,11 @@ function isSameRecipeForBook(a: SavedRecipeItem, b: SavedRecipeItem): boolean {
     if (sb.has(x)) inter++;
   });
   return inter / minSize >= 0.85 && inter / Math.max(sa.size, sb.size) >= 0.6;
+}
+
+/** מונה אחד עקבי בכל מקום: מתכונים בספר אחרי מניעת כפילות בתצוגה. */
+export function countRecipesInBook(items: SavedRecipeItem[]): number {
+  return dedupeRecipesForBook(items).length;
 }
 
 function dedupeRecipesForBook(items: SavedRecipeItem[]): SavedRecipeItem[] {
@@ -858,7 +881,12 @@ export default function RecipeBookVault({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
           <div>
             <h2 className="font-black text-base sm:text-lg flex flex-wrap items-center gap-2">
-              <span>📚 מתכונים שמורים ({savedRecipes.length})</span>
+              <span>
+                📚 {recipesCountLabel(countRecipesInBook(savedRecipes))} בספר
+                {savedRecipes.length !== countRecipesInBook(savedRecipes)
+                  ? ' (' + savedRecipes.length + ' עותקים בניהול, כולל כפילויות)'
+                  : ''}
+              </span>
               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600">
                 ⭐{' '}
                 {savedRecipes.filter((r) => r.favorite).length === 1
@@ -968,7 +996,7 @@ export default function RecipeBookVault({
 
             <div className="flex items-center justify-between text-[11px] font-semibold px-0.5">
               <span className={mutedClass}>
-                מסומנים: <strong className={darkMode ? 'text-amber-300' : 'text-amber-700'}>{selectedCount}</strong> מתוך {savedRecipes.length}
+                מסומנים: <strong className={darkMode ? 'text-amber-300' : 'text-amber-700'}>{selectedCount}</strong> מתוך {savedRecipes.length} עותקים בניהול
               </span>
               {selectedCount > 0 && (
                 <button
@@ -1777,34 +1805,35 @@ export default function RecipeBookVault({
           {/* ===== דף ראשי / כריכה (תמונה 2) ===== */}
           <div
             style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
-            className={BOOK_FRAME + ' rounded-[28px] px-6 pt-10 pb-24 sm:px-12 sm:pt-14 sm:pb-28 min-h-[560px] sm:min-h-[720px] flex flex-col'}
+            className={BOOK_FRAME + ' rounded-[28px] px-4 pt-10 pb-24 sm:px-12 sm:pt-14 sm:pb-28 min-h-[560px] sm:min-h-[720px] flex flex-col'}
           >
             <CornerOrnament className="absolute top-3 right-3 w-24 sm:w-36 opacity-90" />
             <CornerOrnament className="absolute top-3 left-3 w-24 sm:w-36 opacity-90" style={{ transform: 'scaleX(-1)' }} />
             <CornerOrnament className="absolute bottom-3 right-3 w-24 sm:w-36 opacity-90" style={{ transform: 'scaleY(-1)' }} />
             <CornerOrnament className="absolute bottom-3 left-3 w-24 sm:w-36 opacity-90" style={{ transform: 'scale(-1,-1)' }} />
             <div className="flex-1 flex items-center justify-center py-16">
-              <div className="relative border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] px-6 py-10 sm:px-16 sm:py-14 text-center max-w-xl w-full mx-4">
+              <div className="relative border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] px-4 py-10 sm:px-16 sm:py-14 text-center max-w-xl w-full mx-2 sm:mx-4">
                 <LeafSprig className="absolute -top-10 -right-6 w-12 sm:w-16" />
                 <LeafSprig className="absolute -bottom-10 -left-6 w-12 sm:w-16" flip />
-                <h2 className="text-3xl sm:text-5xl font-black leading-snug text-[#14532d]">
+                <h2 className="text-[clamp(1.65rem,8vw,3rem)] font-black leading-snug text-[#14532d] break-words">
                   {bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}
                 </h2>
                 <DotSeparator />
                 <p className="text-xs sm:text-sm text-[#14532d]/75">
-                  {recipesCountLabel(recipesForBook.length)} • תאריך הפקה: {generatedDateLabel} • מידות:{' '}
+                  {recipesCountLabel(recipesForBook.length)}
+                  {exportScope === 'all' ? ' בספר' : ' בייצוא'} • תאריך הפקה: {generatedDateLabel} • מידות:{' '}
                   {measureSystem === 'us' ? 'אמריקאיות (cup / tbsp / oz)' : 'מטריות / ישראליות'}
                 </p>
               </div>
             </div>
-            <div className="relative z-10 text-center text-[11px] text-[#14532d]/60 pb-1">עמוד 1</div>
+            <div className="relative z-10 text-center text-[11px] text-[#14532d]/60 pb-1"><bdi>עמוד 1</bdi></div>
           </div>
 
           {/* ===== תוכן עניינים ===== */}
           {toc.length > 0 && (
             <div
               style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
-              className={BOOK_FRAME + ' rounded-[28px] px-6 pt-8 pb-20 sm:px-12 sm:pt-10 sm:pb-24'}
+              className={BOOK_FRAME + ' rounded-[28px] px-5 pt-8 pb-20 sm:px-12 sm:pt-10 sm:pb-24'}
             >
               <CornerOrnament className="absolute top-3 right-3 w-20 sm:w-28 opacity-80" />
               <CornerOrnament className="absolute bottom-3 left-3 w-20 sm:w-28 opacity-80" style={{ transform: 'scale(-1,-1)' }} />
@@ -1818,11 +1847,11 @@ export default function RecipeBookVault({
                         <button
                           type="button"
                           onClick={() => scrollToSection(cat.categoryDomId)}
-                          className="font-black text-base sm:text-lg text-[#14532d] hover:underline cursor-pointer text-right"
+                          className="font-black text-base sm:text-lg text-[#14532d] hover:underline cursor-pointer text-right min-w-0 break-words"
                         >
                           {cat.category}
                         </button>
-                        <span className="text-xs font-bold text-[#b3546e] shrink-0">עמוד {cat.categoryPage}</span>
+                        <span className="text-xs font-bold text-[#b3546e] shrink-0"><bdi>עמוד {cat.categoryPage}</bdi></span>
                       </div>
                       {cat.subCategories.map((sub) => (
                         <div key={sub.subCategory} className="space-y-1 pr-3">
@@ -1830,11 +1859,11 @@ export default function RecipeBookVault({
                             <button
                               type="button"
                               onClick={() => scrollToSection(sub.subDomId)}
-                              className="font-bold text-sm hover:underline cursor-pointer text-right"
+                              className="font-bold text-sm hover:underline cursor-pointer text-right min-w-0 break-words"
                             >
                               {sub.subCategory} ({sub.recipes.length})
                             </button>
-                            <span className="text-[11px] text-[#14532d]/60 shrink-0">עמוד {sub.subPage}</span>
+                            <span className="text-[11px] text-[#14532d]/60 shrink-0"><bdi>עמוד {sub.subPage}</bdi></span>
                           </div>
                           <ul className="pr-4 space-y-0.5">
                             {sub.recipes.map((r) => (
@@ -1842,12 +1871,12 @@ export default function RecipeBookVault({
                                 <button
                                   type="button"
                                   onClick={() => scrollToSection(r.domId)}
-                                  className="hover:underline cursor-pointer text-right text-[#173d2a]/85"
+                                  className="hover:underline cursor-pointer text-right text-[#173d2a]/85 min-w-0 break-words"
                                 >
                                   {r.favorite ? '⭐ ' : ''}
                                   {r.title}
                                 </button>
-                                <span className="flex-1 border-b border-dotted border-[#14532d]/30 mx-1" />
+                                <span className="flex-1 min-w-4 border-b border-dotted border-[#14532d]/30 mx-1" />
                                 <span className="text-[11px] text-[#14532d]/60 shrink-0">{r.pageNumber}</span>
                               </li>
                             ))}
@@ -1864,7 +1893,7 @@ export default function RecipeBookVault({
           {/* ===== סרגל פעולות ===== */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs text-[#14532d]/70">
-              גודל עמוד קבוע ({FIXED_PAGE_CAPACITY_LINES} שורות) • גלישה אוטומטית לעמוד הבא
+              גודל עמוד קבוע (<bdi>{FIXED_PAGE_CAPACITY_LINES} שורות</bdi>) • גלישה אוטומטית לעמוד הבא
             </span>
             <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
               <button
@@ -1918,7 +1947,7 @@ export default function RecipeBookVault({
                       key={sheet.pageNumber}
                       id={banner.domId}
                       style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
-                      className={BOOK_FRAME + ' rounded-[28px] px-6 pt-12 pb-24 sm:px-12 sm:pb-28 min-h-[480px] sm:min-h-[640px] flex flex-col'}
+                      className={BOOK_FRAME + ' rounded-[28px] px-4 pt-12 pb-24 sm:px-12 sm:pb-28 min-h-[480px] sm:min-h-[640px] flex flex-col'}
                     >
                       <CornerOrnament className="absolute top-3 right-3 w-24 sm:w-32 opacity-90" />
                       <CornerOrnament className="absolute top-3 left-3 w-24 sm:w-32 opacity-90" style={{ transform: 'scaleX(-1)' }} />
@@ -1933,14 +1962,14 @@ export default function RecipeBookVault({
                         <div className="relative border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] px-8 py-8 sm:px-14">
                           <LeafSprig className="absolute -top-9 -right-5 w-11" />
                           <LeafSprig className="absolute -bottom-9 -left-5 w-11" flip />
-                          <h3 className="text-3xl sm:text-5xl font-black text-[#14532d]">{banner.title}</h3>
+                          <h3 className="text-[clamp(1.65rem,8vw,3rem)] font-black text-[#14532d] break-words">{banner.title}</h3>
                         </div>
                         <DotSeparator />
                         <p className="text-sm text-[#14532d]/75">{recipesCountLabel(banner.recipeCount || 0)} בחלק זה</p>
                       </div>
                       <div className="relative z-10 flex justify-between gap-3 text-[11px] text-[#14532d]/60 px-1 pb-1">
-                        <span>{bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}</span>
-                        <span className="font-bold">עמוד {sheet.pageNumber}</span>
+                        <span title={bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'} className="min-w-0 truncate">{bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}</span>
+                        <span className="font-bold shrink-0"><bdi>עמוד {sheet.pageNumber}</bdi></span>
                       </div>
                     </div>
                   );
@@ -1980,16 +2009,16 @@ export default function RecipeBookVault({
                           key={blk.domId + '-' + bIdx}
                           id={blk.domId}
                           style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
-                          className={BOOK_FRAME + ' rounded-[28px] px-6 pt-8 pb-11 sm:px-12 sm:pt-9 sm:pb-12'}
+                          className={BOOK_FRAME + ' rounded-[28px] px-5 pt-8 pb-11 sm:px-12 sm:pt-9 sm:pb-12'}
                         >
                           <CornerOrnament className="absolute top-2 right-2 w-16 sm:w-20 opacity-70 pointer-events-none" />
                           <CornerOrnament className="absolute top-2 left-2 w-16 sm:w-20 opacity-70 pointer-events-none" style={{ transform: 'scaleX(-1)' }} />
 
                           {/* שם המתכון במסגרת גדולה */}
-                          <div className="relative mx-auto max-w-2xl border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] px-6 py-5 sm:py-6 text-center">
+                          <div className="relative mx-auto max-w-2xl border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] px-3 py-5 sm:px-6 sm:py-6 text-center">
                             <LeafSprig className="absolute top-1/2 -translate-y-1/2 -right-12 w-10 hidden md:block" />
                             <LeafSprig className="absolute top-1/2 -translate-y-1/2 -left-12 w-10 hidden md:block" flip />
-                            <h4 className="text-2xl sm:text-4xl font-black text-[#14532d] leading-snug">
+                            <h4 title={rec.title} className="text-[clamp(1.35rem,6.5vw,2.25rem)] font-black text-[#14532d] leading-snug break-words">
                               {rec.favorite ? '⭐ ' : ''}
                               {rec.title}
                               {blk.isContinuation ? ' (המשך)' : ''}
@@ -2001,7 +2030,7 @@ export default function RecipeBookVault({
                             {tags.map((tag, i) => (
                               <div
                                 key={i}
-                                className="border border-[#14532d] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4] px-2 py-2.5 text-center text-[12px] sm:text-sm font-bold text-[#14532d] min-h-[42px] flex items-center justify-center"
+                                className="border border-[#14532d] bg-[#fdfaf1] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4] px-1.5 py-2.5 text-center text-[clamp(0.72rem,3.4vw,0.875rem)] font-bold text-[#14532d] min-h-[42px] flex items-center justify-center min-w-0 break-words leading-tight"
                               >
                                 {tag}
                               </div>
@@ -2046,10 +2075,10 @@ export default function RecipeBookVault({
                                         key={i}
                                         className="flex gap-2 border-b border-[#14532d]/25 py-2 text-[14px] sm:text-[15px] leading-relaxed"
                                       >
-                                        <span className="font-black text-[#b3546e] shrink-0">
+                                        <span dir="ltr" className="font-black text-[#b3546e] shrink-0 [unicode-bidi:isolate]">
                                           {n}.
                                         </span>
-                                        <span>
+                                        <span className="min-w-0 break-words">
                                           <FractionText text={formatFractions(st)} />
                                         </span>
                                       </div>
@@ -2101,7 +2130,7 @@ export default function RecipeBookVault({
                                             : 'border-[#e8a2b4]')
                                         }
                                       />
-                                      <span>
+                                      <span className="min-w-0 break-words">
                                         <FractionText text={line} />
                                       </span>
                                     </div>
@@ -2136,8 +2165,8 @@ export default function RecipeBookVault({
                           </div>
 
                           <div className="relative z-10 flex justify-between gap-3 text-[11px] text-[#14532d]/60 mt-6 px-1">
-                            <span>{bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}</span>
-                            <span className="font-bold">עמוד {blk.pageNumber}</span>
+                            <span title={bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'} className="min-w-0 truncate">{bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}</span>
+                            <span className="font-bold shrink-0"><bdi>עמוד {blk.pageNumber}</bdi></span>
                           </div>
                         </article>
                       );
