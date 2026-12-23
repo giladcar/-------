@@ -214,7 +214,7 @@ export default function Home() {
 
   // סרגל ניווט עליון: ספר מתכונים וסנכרון
   const [topPanel, setTopPanel] = useState<'none' | 'vault'>('none');
-  const [appScreen, setAppScreen] = useState<'home' | 'vault' | 'cook'>('vault');
+  const [appScreen, setAppScreen] = useState<'home' | 'vault' | 'cook'>('home');
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const extractorSectionRef = React.useRef<HTMLElement | null>(null);
   const urlInputRef = React.useRef<HTMLInputElement | null>(null);
