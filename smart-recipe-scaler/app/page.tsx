@@ -362,6 +362,55 @@ import { GlobalUnitBar, IngredientUnitSelect } from '@/components/UnitConversion
 import PrepChecklistCard from '@/components/PrepChecklistCard';
 import SmartGroceryDrawer from '@/components/SmartGroceryDrawer';
 
+
+// ===== עיצוב נייר שמנת (לפי תמונות גילעד): עיטורי SVG בקוד בלבד =====
+const PAPER_FRAME =
+  'relative overflow-hidden bg-[#fdfaf1] text-[#173d2a] border-2 border-[#14532d] shadow-[inset_0_0_0_5px_#fdfaf1,inset_0_0_0_6.5px_#e8a2b4,inset_0_0_0_11px_#fdfaf1,inset_0_0_0_12.5px_#7fc8bc]';
+function PaperCorner({ className = '', style }: { className?: string; style?: React.CSSProperties }) {
+  return (
+    <svg viewBox="0 0 120 90" aria-hidden="true" className={'pointer-events-none ' + className} style={style} fill="none">
+      <path d="M6 84 C30 70 58 44 104 12" stroke="#14532d" strokeWidth="2" strokeLinecap="round" />
+      <path d="M34 62 C48 62 58 54 62 42 C48 42 38 50 34 62Z" stroke="#14532d" strokeWidth="1.7" fill="#eef6ee" />
+      <path d="M58 42 C70 40 78 32 80 20 C68 22 60 30 58 42Z" stroke="#14532d" strokeWidth="1.7" fill="#eef6ee" />
+      <path d="M22 72 C24 58 20 48 12 40 C8 54 12 66 22 72Z" stroke="#14532d" strokeWidth="1.7" fill="#eef6ee" />
+      <circle cx="92" cy="34" r="6" fill="#f4a7b9" stroke="#14532d" strokeWidth="1.4" />
+      <circle cx="104" cy="22" r="4" fill="#2a9d8f" />
+      <circle cx="82" cy="52" r="3.5" fill="#2a9d8f" />
+      <circle cx="46" cy="76" r="3.5" fill="#f4a7b9" />
+    </svg>
+  );
+}
+function PaperCorners() {
+  return (<>
+    <PaperCorner className="absolute top-3 right-3 w-20 sm:w-32 opacity-90" />
+    <PaperCorner className="absolute top-3 left-3 w-20 sm:w-32 opacity-90" style={{ transform: 'scaleX(-1)' }} />
+    <PaperCorner className="absolute bottom-3 right-3 w-20 sm:w-32 opacity-90" style={{ transform: 'scaleY(-1)' }} />
+    <PaperCorner className="absolute bottom-3 left-3 w-20 sm:w-32 opacity-90" style={{ transform: 'scale(-1,-1)' }} />
+  </>);
+}
+function LeafMark({ className = 'w-8' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 60 34" aria-hidden="true" className={className} fill="none">
+      <path d="M4 28 C20 22 38 14 54 4" stroke="#14532d" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M18 22 C24 14 32 11 40 12 C35 19 27 23 18 22Z" stroke="#14532d" strokeWidth="1.5" fill="#eef6ee" />
+      <path d="M12 25 C10 17 13 10 19 6 C21 14 18 21 12 25Z" stroke="#14532d" strokeWidth="1.5" fill="#eef6ee" />
+      <circle cx="47" cy="8" r="4" fill="#f4a7b9" stroke="#14532d" strokeWidth="1.2" />
+    </svg>
+  );
+}
+function LineIcon({ kind, className = 'w-10 h-10' }: { kind: string; className?: string }) {
+  const c = { fill: 'none', stroke: '#14532d', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  return (
+    <svg viewBox="0 0 48 48" aria-hidden="true" className={className} {...c}>
+      {kind === 'book' && (<><path d="M12 8h24v32H14a2 2 0 0 1-2-2V8Z" /><path d="M12 36a2 2 0 0 1 2-2h22" /><rect x="19" y="15" width="12" height="8" rx="1" /></>)}
+      {kind === 'plus' && (<><path d="M24 10v28M10 24h28" /></>)}
+      {kind === 'doc' && (<><path d="M14 6h14l8 8v28H14Z" /><path d="M28 6v8h8M19 22h12M19 28h12M19 34h8" /></>)}
+      {kind === 'camera' && (<><rect x="7" y="15" width="34" height="24" rx="4" /><path d="M17 15l3-5h8l3 5" /><circle cx="24" cy="27" r="7" /><circle cx="36" cy="20" r="1.4" fill="#14532d" /></>)}
+      {kind === 'link' && (<><path d="M20 28a8 8 0 0 0 11 0l6-6a8 8 0 1 0-11-11l-3 3" /><path d="M28 20a8 8 0 0 0-11 0l-6 6a8 8 0 1 0 11 11l3-3" /></>)}
+    </svg>
+  );
+}
+
 export default function Home() {
   const [darkMode, setDarkMode] = useState(false);
   const [cookingMode, setCookingMode] = useState(false);
@@ -393,10 +442,11 @@ export default function Home() {
 
   // סרגל ניווט עליון: ספר מתכונים וסנכרון
   const [topPanel, setTopPanel] = useState<'none' | 'vault'>('none');
-  const [appScreen, setAppScreen] = useState<'home' | 'vault' | 'cook'>('home');
+  const [appScreen, setAppScreen] = useState<'home' | 'new' | 'vault' | 'cook'>('home');
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const extractorSectionRef = React.useRef<HTMLElement | null>(null);
   const urlInputRef = React.useRef<HTMLInputElement | null>(null);
+  const pasteTextRef = React.useRef<HTMLTextAreaElement | null>(null);
 
   // כרטיסיית ייבוא חיצוני נפרדת (URL / תמונה / הדבקת טקסט)
   const [activeExtractor, setActiveExtractor] = useState<'none' | 'url' | 'image' | 'text'>('none');
@@ -1782,6 +1832,10 @@ export default function Home() {
 
   const labelTitleClass = darkMode ? 'text-slate-100' : 'text-stone-800';
   const mutedTextClass = darkMode ? 'text-slate-400' : 'text-stone-600';
+  // כרטיס נייר שמנת לעורך (במצב כהה: ירוק־כהה קריא עם אותם קווי ורוד/טורקיז)
+  const paperCardClass = darkMode
+    ? 'bg-[#12291f] border-2 border-[#2a9d8f]/60 text-slate-100 shadow-[inset_0_0_0_4px_#12291f,inset_0_0_0_5.5px_rgba(232,162,180,0.55)]'
+    : 'bg-[#fdfaf1] border-2 border-[#14532d] text-[#173d2a] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4,inset_0_0_0_9px_#fdfaf1,inset_0_0_0_10px_#7fc8bc]';
 
   const openSmartExtractor = (mode: 'url' | 'image' | 'text', forceOpen = false) => {
     setExtractFeedback(null);
@@ -1802,6 +1856,9 @@ export default function Home() {
       }
       if (mode === 'url' && urlInputRef.current) {
         urlInputRef.current.focus({ preventScroll: true });
+      }
+      if (mode === 'text' && pasteTextRef.current) {
+        pasteTextRef.current.focus({ preventScroll: true });
       }
     }, 80);
   };
@@ -1860,7 +1917,7 @@ export default function Home() {
       dir="rtl"
       className={
         'min-h-screen overflow-x-hidden font-sans transition-colors ' +
-        (deviceType === 'mobile' ? 'p-2.5 pb-24 ' : deviceType === 'tablet' ? 'p-4 pb-24 ' : 'p-5 md:p-7 pb-24 ') +
+        (deviceType === 'mobile' ? 'p-2.5 pb-32 ' : deviceType === 'tablet' ? 'p-4 pb-32 ' : 'p-5 md:p-7 pb-32 ') +
         (darkMode ? 'bg-gradient-to-b from-slate-950 via-[#0B1120] to-slate-950 text-slate-100' : 'bg-gradient-to-b from-[#FAF7F2] via-[#F5EFE6] to-[#EFE8DC] text-stone-900')
       }
     >
@@ -1965,62 +2022,87 @@ export default function Home() {
         </header>
 
         {/* פאנל ספר מתכונים או סנכרון שנפתח מתוך הסרגל העליון */}
-        {/* מסך פתיחה */}
+        {/* מסך פתיחה — תמונה 1: מה תרצה לעשות? */}
         {appScreen === 'home' && (
-          <section
-            dir="rtl"
-            className={
-              'my-6 p-8 sm:p-12 rounded-3xl border text-center space-y-8 shadow-sm ' +
-              cardClass
-            }
-          >
-            <div className="space-y-2">
-              <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-orange-500 to-amber-500 text-white flex items-center justify-center text-3xl shadow-md">
-                👨‍🍳
+          <section dir="rtl" className={PAPER_FRAME + ' my-4 sm:my-6 px-6 py-16 sm:px-12 sm:py-24 text-center'}>
+            <PaperCorners />
+            <div className="relative max-w-xl mx-auto space-y-10 sm:space-y-12">
+              <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-[#14532d]">מה תרצה לעשות?</h2>
+              <div className="space-y-5 sm:space-y-7">
+                <button
+                  type="button"
+                  onClick={() => setAppScreen('vault')}
+                  className="w-full p-7 sm:p-9 rounded-[1.75rem] border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] bg-[#fdfaf1] hover:bg-[#f7f0dd] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-3 cursor-pointer text-[#14532d]"
+                >
+                  <LineIcon kind="book" className="w-11 h-11 sm:w-14 sm:h-14" />
+                  <span className="text-xl sm:text-2xl font-black">ספר המתכונים</span>
+                  <span className="text-xs sm:text-sm font-semibold text-[#14532d]/70">
+                    {!bookCountReady
+                      ? 'צפייה בכל המתכונים השמורים'
+                      : savedRecipes.length === 1
+                      ? 'צפייה במתכון אחד שמור'
+                      : 'צפייה בכל המתכונים השמורים (' + savedRecipes.length + ')'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAppScreen('new')}
+                  className="w-full p-7 sm:p-9 rounded-[1.75rem] border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] bg-[#fdfaf1] hover:bg-[#f7f0dd] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-3 cursor-pointer text-[#14532d]"
+                >
+                  <LineIcon kind="plus" className="w-11 h-11 sm:w-14 sm:h-14" />
+                  <span className="text-xl sm:text-2xl font-black">הזנת מתכון חדש</span>
+                  <span className="text-xs sm:text-sm font-semibold text-[#14532d]/70">הקלדת טקסט, צילום מתכון או הזנת כתובת אתר</span>
+                </button>
               </div>
-              <h2 className={'text-2xl sm:text-4xl font-black tracking-tight pt-2 ' + labelTitleClass}>
-                שלום, מה תרצה לבשל היום?
-              </h2>
             </div>
+          </section>
+        )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl mx-auto">
-              <button
-                type="button"
-                onClick={() => setAppScreen('vault')}
-                className={
-                  'p-7 rounded-3xl border transition-all duration-200 hover:-translate-y-0.5 flex flex-col items-center justify-center gap-3 cursor-pointer ' +
-                  (darkMode
-                    ? 'bg-gradient-to-b from-slate-800/90 to-slate-900/90 border-indigo-500/35 hover:border-indigo-400/70 hover:shadow-[0_10px_28px_-6px_rgba(99,102,241,0.28)] text-slate-100'
-                    : 'bg-gradient-to-b from-white to-indigo-50/60 border-indigo-200/80 hover:border-indigo-400 hover:shadow-[0_10px_28px_-6px_rgba(79,70,229,0.16)] text-indigo-950')
-                }
-              >
-                <span className="text-4xl">📚</span>
-                <span className="text-lg font-black">1. לספר המתכונים</span>
-                <span className={'text-xs ' + mutedTextClass}>
-                  {!bookCountReady
-                    ? 'צפייה בכל המתכונים השמורים'
-                    : savedRecipes.length === 1
-                    ? 'צפייה במתכון אחד שמור'
-                    : 'צפייה בכל המתכונים השמורים (' + savedRecipes.length + ')'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setAppScreen('cook')}
-                className={
-                  'p-7 rounded-3xl border transition-all duration-200 hover:-translate-y-0.5 flex flex-col items-center justify-center gap-3 cursor-pointer ' +
-                  (darkMode
-                    ? 'bg-gradient-to-b from-slate-800/90 to-slate-900/90 border-orange-500/35 hover:border-orange-400/70 hover:shadow-[0_10px_28px_-6px_rgba(249,115,22,0.28)] text-slate-100'
-                    : 'bg-gradient-to-b from-white to-orange-50/65 border-orange-200/80 hover:border-orange-400 hover:shadow-[0_10px_28px_-6px_rgba(234,88,12,0.16)] text-orange-950')
-                }
-              >
-                <span className="text-4xl">🍳</span>
-                <span className="text-lg font-black">2. לבישול</span>
-                <span className={'text-xs ' + mutedTextClass}>
-                  עורך מתכון, ייבוא מקישור או סריקת תמונה
-                </span>
-              </button>
+        {/* מסך הזנת מתכון חדש — תמונה 2 */}
+        {appScreen === 'new' && (
+          <section dir="rtl" className={PAPER_FRAME + ' my-4 sm:my-6 px-6 py-14 sm:px-12 sm:py-20 text-center'}>
+            <PaperCorners />
+            <div className="relative max-w-xl mx-auto space-y-10 sm:space-y-12">
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label="חזרה לבית"
+                  onClick={() => { setCookingMode(false); setAppScreen('home'); }}
+                  className="absolute right-0 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full border-2 border-[#14532d] text-[#14532d] text-2xl font-black flex items-center justify-center hover:bg-[#f3ecd9] cursor-pointer"
+                >
+                  ›
+                </button>
+                <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-[#14532d] px-12">הזנת מתכון חדש</h2>
+              </div>
+              <div className="space-y-5 sm:space-y-7">
+                <button
+                  type="button"
+                  onClick={() => { setAppScreen('cook'); openSmartExtractor('text', true); }}
+                  className="w-full p-7 sm:p-8 rounded-[1.75rem] border-2 border-[#14532d] bg-[#f6e8ec] hover:bg-[#f2dde4] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-3 cursor-pointer text-[#14532d]"
+                >
+                  <LineIcon kind="doc" className="w-11 h-11 sm:w-14 sm:h-14" />
+                  <span className="text-xl sm:text-2xl font-black">הקלדת טקסט</span>
+                  <span className="text-xs sm:text-sm font-semibold text-[#14532d]/70">הקלדה או הדבקת פוסט, הודעה או טקסט מבלוג</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setAppScreen('cook'); openSmartExtractor('image', true); }}
+                  className="w-full p-7 sm:p-8 rounded-[1.75rem] border-2 border-[#14532d] bg-[#f6e8ec] hover:bg-[#f2dde4] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-3 cursor-pointer text-[#14532d]"
+                >
+                  <LineIcon kind="camera" className="w-11 h-11 sm:w-14 sm:h-14" />
+                  <span className="text-xl sm:text-2xl font-black">צילום מתכון</span>
+                  <span className="text-xs sm:text-sm font-semibold text-[#14532d]/70">סריקת תמונה או צילום מסך של מתכון</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setAppScreen('cook'); openSmartExtractor('url', true); }}
+                  className="w-full p-7 sm:p-8 rounded-[1.75rem] border-2 border-[#14532d] bg-[#f6e8ec] hover:bg-[#f2dde4] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-3 cursor-pointer text-[#14532d]"
+                >
+                  <LineIcon kind="link" className="w-11 h-11 sm:w-14 sm:h-14" />
+                  <span className="text-xl sm:text-2xl font-black">הזנת כתובת אתר</span>
+                  <span className="text-xs sm:text-sm font-semibold text-[#14532d]/70">ייבוא מתכון מקישור לאתר</span>
+                </button>
+              </div>
             </div>
           </section>
         )}
@@ -2087,7 +2169,7 @@ export default function Home() {
 
         {/* כרטיסיית ייבוא וחילוץ חכם */}
         {appScreen === 'cook' && !cookingMode && activeExtractor !== 'none' && (
-          <section ref={extractorSectionRef} className={'scroll-mt-4 p-4 sm:p-5 rounded-3xl border space-y-3.5 ' + cardClass}>
+          <section ref={extractorSectionRef} className={'scroll-mt-4 p-5 sm:p-7 rounded-[1.75rem] space-y-3.5 ' + paperCardClass}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span className={'text-xs font-black tracking-wide ' + (darkMode ? 'text-orange-400' : 'text-orange-700')}>
@@ -2186,6 +2268,7 @@ export default function Home() {
             {activeExtractor === 'text' && (
               <div className="space-y-2 pt-1">
                 <textarea
+                  ref={pasteTextRef}
                   rows={4}
                   dir="auto"
                   value={rawPasteText}
@@ -2258,7 +2341,7 @@ export default function Home() {
           {!cookingMode && activeExtractor === 'none' && (
             <div
               data-testid="quick-mobile-import-bar"
-              className={'p-2.5 sm:p-3 rounded-2xl border flex flex-wrap items-center justify-between gap-2 ' + cardClass}
+              className={'p-3 sm:p-4 rounded-[1.5rem] flex flex-wrap items-center justify-between gap-2 ' + paperCardClass}
             >
               <span className={'text-xs font-black ' + (darkMode ? 'text-orange-400' : 'text-orange-700')}>
                 ✨ ייבוא מהיר:
@@ -2306,7 +2389,7 @@ export default function Home() {
 
           {/* בורר תצוגה אוטומטי לטלפון נייד (מופיע רק בנייד מחוץ למצב בישול) */}
         {deviceType === 'mobile' && !cookingMode && (
-          <div className={'grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl border ' + cardClass}>
+          <div className={'grid grid-cols-3 gap-1.5 p-2 rounded-[1.5rem] ' + paperCardClass}>
             <button
               type="button"
               onClick={() => setMobilePane('both')}
@@ -2356,7 +2439,7 @@ export default function Home() {
         <div className={'grid gap-4 min-w-0 ' + workspaceGridClass}>
           {/* עמודת קלט מאוחדת */}
           {showEditorPane && (
-            <section className={editorColClass + ' flex flex-col justify-between space-y-3 p-4 rounded-2xl border min-w-0 overflow-hidden ' + cardClass}>
+            <section className={editorColClass + ' flex flex-col justify-between space-y-3 p-5 sm:p-6 rounded-[1.75rem] min-w-0 overflow-hidden ' + paperCardClass}>
               <div className="space-y-3">
                 <div
                   className={
@@ -2409,15 +2492,16 @@ export default function Home() {
                   )}
                 </div>
 
-                <div>
-                  <label className={'text-[11px] font-bold block mb-1 ' + labelTitleClass}>שם המתכון</label>
+                <div className={'relative border-2 px-4 py-4 sm:px-6 text-center ' + (darkMode ? 'border-[#2a9d8f]/70 shadow-[inset_0_0_0_4px_#12291f,inset_0_0_0_5.5px_rgba(232,162,180,0.55)]' : 'border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4]')}>
+                  <LeafMark className="absolute -top-3 right-3 w-9 opacity-90" />
+                  <label className={'text-lg sm:text-xl font-black block mb-2.5 ' + (darkMode ? 'text-emerald-100' : 'text-[#14532d]')}>שם המתכון</label>
                   <input
                     type="text"
                     dir="auto"
                     value={recipeName}
                     onChange={(e) => setRecipeName(e.target.value)}
                     placeholder="הקלד את שם המתכון..."
-                    className={'w-full px-3.5 py-2 rounded-xl border text-xs font-bold ' + inputClass}
+                    className={'w-full px-3.5 py-2.5 rounded-xl border-2 text-center text-sm font-bold ' + (darkMode ? 'bg-slate-800/85 border-[#2a9d8f]/60 text-slate-100 placeholder-slate-400 focus:outline-none focus:border-[#e8a2b4]' : 'bg-[#fdfaf1] border-[#14532d]/70 text-[#173d2a] placeholder-[#14532d]/40 focus:outline-none focus:border-[#2a9d8f]')}
                   />
                 </div>
 
@@ -2496,7 +2580,7 @@ export default function Home() {
 
           {/* עמודת מתכון מותאם ומוכן לעבודה */}
           {showResultPane && (
-            <section className={resultColClass + ' space-y-4 p-4 sm:p-5 rounded-2xl border min-w-0 overflow-hidden ' + cardClass}>
+            <section className={resultColClass + ' space-y-5 p-5 sm:p-7 rounded-[1.75rem] min-w-0 overflow-hidden ' + paperCardClass}>
               {!hasRecipeContent ? (
                 <div
                   className={
@@ -2576,10 +2660,10 @@ export default function Home() {
                         onChange={(e) => setRecipeName(e.target.value)}
                         placeholder="הוסף שם למתכון..."
                         className={
-                          'flex-1 min-w-[150px] px-3 py-1.5 rounded-xl border text-sm font-extrabold ' +
+                          'flex-1 min-w-[150px] px-3.5 py-2 rounded-xl border-2 text-base font-black text-center ' +
                           (darkMode
-                            ? 'bg-slate-800 border-slate-700 text-white'
-                            : 'bg-orange-50 border-orange-300 text-stone-900')
+                            ? 'bg-slate-800 border-[#2a9d8f]/70 text-emerald-50 shadow-[inset_0_0_0_3px_rgba(18,41,31,1),inset_0_0_0_4px_rgba(232,162,180,0.5)]'
+                            : 'bg-[#fdfaf1] border-[#14532d] text-[#14532d] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4]')
                         }
                       />
                       {(detectedYieldText || importMeta.servingsKnown || editorServings) && (
@@ -2654,34 +2738,13 @@ export default function Home() {
                     </div>
                   </div>
 
-                  {/* סרגל המרת יחידות גלובלי */}
-                  {parsedIngredients.filter((i) => !i.isGroupHeading).length > 0 && (
-                    <GlobalUnitBar
-                      globalUnit={globalUnit}
-                      onChangeGlobalUnit={(u) => {
-                        setGlobalUnit(u);
-                        if (u === 'original') setLineUnits({});
-                      }}
-                      hasOverrides={hasUnitOverrides}
-                      onResetAll={() => {
-                        setGlobalUnit('original');
-                        setLineUnits({});
-                      }}
-                      darkMode={darkMode}
-                    />
-                  )}
-
                   {/* 1. מצרכים מותאמים */}
                   {parsedIngredients.filter((i) => !i.isGroupHeading).length > 0 && (
                     <div className="space-y-2">
-                      <h3
-                        className={
-                          'text-xs font-black uppercase tracking-wider flex items-center gap-1.5 ' +
-                          (darkMode ? 'text-orange-400' : 'text-orange-700')
-                        }
-                      >
-                        <span>🛒</span>
-                        <span>1. מצרכים מותאמים (x{scaleFactor})</span>
+                      <h3 className={'text-lg sm:text-xl font-black flex items-center gap-2 border-b-2 pb-1.5 ' + (darkMode ? 'text-emerald-100 border-[#e8a2b4]/70' : 'text-[#14532d] border-[#e8a2b4]')}>
+                        <LeafMark className="w-9" />
+                        <span>מצרכים</span>
+                        <span className={'text-xs font-extrabold ' + (darkMode ? 'text-emerald-200/80' : 'text-[#14532d]/70')}>(x{scaleFactor})</span>
                       </h3>
                       <ul className="space-y-1.5">
                         {parsedIngredients.map((item, idx) => {
@@ -2691,11 +2754,11 @@ export default function Home() {
                               <li
                                 key={key}
                                 className={
-                                  'px-3.5 py-2 rounded-xl border-r-4 border-orange-500 font-extrabold text-xs sm:text-sm flex items-center gap-2 mt-2 ' +
-                                  (darkMode ? 'bg-slate-800 text-orange-300' : 'bg-orange-100/80 text-orange-950')
+                                  'px-3.5 py-2 font-extrabold text-sm sm:text-base flex items-center gap-2 mt-3 border-b-2 ' +
+                                  (darkMode ? 'text-[#f4a7b9] border-[#e8a2b4]/50' : 'text-[#b04a68] border-[#e8a2b4]')
                                 }
                               >
-                                <span>📌</span>
+                                <LeafMark className="w-7" />
                                 <span dir="auto">{item.finalDisplayText}</span>
                               </li>
                             );
@@ -2708,12 +2771,12 @@ export default function Home() {
                             <li
                               key={key}
                               className={
-                                'flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-all ' +
+                                'flex items-center justify-between gap-2 px-1 py-2.5 border-b transition-all ' +
                                 (isChecked
-                                  ? 'opacity-50 ' + (darkMode ? 'bg-slate-800/40 border-slate-800' : 'bg-stone-100 border-stone-200')
+                                  ? 'opacity-50 ' + (darkMode ? 'border-slate-700' : 'border-[#14532d]/25')
                                   : darkMode
-                                  ? 'bg-slate-800 border-slate-700 hover:border-orange-500/40'
-                                  : 'bg-stone-50 border-stone-200 hover:border-orange-300')
+                                  ? 'border-[#2a9d8f]/40 hover:border-[#e8a2b4]/70'
+                                  : 'border-[#14532d]/45 hover:border-[#2a9d8f]')
                               }
                             >
                               <div
@@ -2724,7 +2787,7 @@ export default function Home() {
                                   type="checkbox"
                                   checked={isChecked}
                                   onChange={() => {}}
-                                  className="mt-1 accent-orange-500 shrink-0"
+                                  className="mt-0.5 w-5 h-5 shrink-0 cursor-pointer appearance-none rounded-full border-2 border-[#14532d] bg-transparent checked:bg-[#2a9d8f] checked:border-[#14532d]"
                                 />
                                 <div className="min-w-0 flex-1">
                                   <div
@@ -2835,14 +2898,9 @@ export default function Home() {
                   {/* 2. שלבי הכנה */}
                   {processedSteps.length > 0 && (
                     <div className="space-y-2 pt-1">
-                      <h3
-                        className={
-                          'text-xs font-black uppercase tracking-wider flex items-center gap-1.5 ' +
-                          (darkMode ? 'text-orange-400' : 'text-orange-700')
-                        }
-                      >
-                        <span>👨‍🍳</span>
-                        <span>2. שלבי הכנה</span>
+                      <h3 className={'text-lg sm:text-xl font-black flex items-center gap-2 border-b-2 pb-1.5 ' + (darkMode ? 'text-emerald-100 border-[#e8a2b4]/70' : 'text-[#14532d] border-[#e8a2b4]')}>
+                        <LeafMark className="w-9" />
+                        <span>אופן ההכנה</span>
                       </h3>
                       <div className="space-y-2">
                         {processedSteps.map((entry) => {
@@ -2851,8 +2909,8 @@ export default function Home() {
                               <div
                                 key={entry.id}
                                 className={
-                                  'px-3.5 py-2 rounded-xl border-r-4 border-orange-500 font-extrabold text-xs sm:text-sm flex items-center gap-2 mt-2 ' +
-                                  (darkMode ? 'bg-slate-800 text-orange-300' : 'bg-orange-100/80 text-orange-950')
+                                  'px-3.5 py-2 font-extrabold text-sm sm:text-base flex items-center gap-2 mt-3 border-b-2 ' +
+                                  (darkMode ? 'text-[#f4a7b9] border-[#e8a2b4]/50' : 'text-[#b04a68] border-[#e8a2b4]')
                                 }
                               >
                                 <span>{getHeadingBadgeIcon(entry.title)}</span>
@@ -2868,20 +2926,20 @@ export default function Home() {
                             <div
                               key={entry.id}
                               className={
-                                'p-3 rounded-xl border transition-all ' +
+                                'px-1 py-3 border-b transition-all ' +
                                 (isChecked
-                                  ? 'opacity-50 ' + (darkMode ? 'bg-slate-800/40 border-slate-800' : 'bg-stone-100 border-stone-200')
+                                  ? 'opacity-50 ' + (darkMode ? 'border-slate-700' : 'border-[#14532d]/25')
                                   : darkMode
-                                  ? 'bg-slate-800 border-slate-700'
-                                  : 'bg-white border-stone-200 shadow-2xs')
+                                  ? 'border-[#2a9d8f]/40'
+                                  : 'border-[#14532d]/45')
                               }
                             >
                               <div
                                 onClick={() => setCheckedItems((p) => ({ ...p, [stepKey]: !p[stepKey] }))}
                                 className="flex items-start gap-2.5 cursor-pointer"
                               >
-                                <span className="w-6 h-6 rounded-full bg-gradient-to-br from-orange-500 to-amber-600 text-white text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
-                                  {entry.stepNumber}
+                                <span className={'text-base font-black shrink-0 mt-0.5 min-w-7 text-center ' + (darkMode ? 'text-emerald-100' : 'text-[#14532d]')}>
+                                  .{entry.stepNumber}
                                 </span>
                                 <p
                                   dir={isEnglishDominant(entry.text) ? 'ltr' : undefined}
@@ -3262,29 +3320,60 @@ export default function Home() {
       {/* אייקון מרחף להגדרות מתכון (מופיע אך ורק במסך הבישול) */}
       {appScreen === 'cook' && (
         <>
-          <button
-            type="button"
-            onClick={() => setIsCookSettingsOpen((prev) => !prev)}
-            aria-label="הכפלות ופעולות"
-            className={
-              'fixed bottom-5 left-4 sm:bottom-6 sm:left-6 z-40 px-4 py-3 rounded-full bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-orange-500/35 ring-2 flex items-center gap-2 transition-all active:scale-95 cursor-pointer ' +
-              (darkMode ? 'ring-slate-900' : 'ring-white')
-            }
+          {/* סרגל תחתון מרחף — תמונה 3 */}
+          <nav
+            dir="rtl"
+            aria-label="פעולות מתכון"
+            className="fixed bottom-0 inset-x-0 z-40 border-t-2 border-[#14532d]/70 bg-[#fdfaf1]/95 backdrop-blur px-2 py-2.5 sm:px-4 sm:py-3 shadow-[0_-6px_24px_rgba(20,83,45,0.14)]"
           >
-            <span className="text-base leading-none">⚙️</span>
-            <span>הכפלות ופעולות</span>
-            {(scaleFactor !== 1 || dietMode !== 'none' || convertToGrams || measureSystem !== 'metric' || tempUnit !== 'C' || showAirFryer) && (
-              <span className="px-1.5 py-0.5 rounded-full bg-white/25 text-[10px] font-black">
-                {scaleFactor !== 1 ? 'x' + scaleFactor : 'פעיל'}
-              </span>
-            )}
-          </button>
+            <div className="max-w-5xl mx-auto flex items-stretch gap-1.5 sm:gap-3 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <button
+                type="button"
+                disabled={!hasRecipeContent}
+                onClick={openSaveToBookModal}
+                className="flex-1 min-w-[8.5rem] px-3 py-2.5 sm:py-3 rounded-full bg-[#14532d] hover:bg-[#0e3d21] disabled:opacity-40 text-white font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+              >
+                📚 שמירה בספר המתכונים
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsGroceryOpen(true)}
+                className="flex-1 min-w-[7rem] px-3 py-2.5 sm:py-3 rounded-full bg-[#f4a7b9] hover:bg-[#ef93aa] text-[#5b1f30] font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+              >
+                🛒 רשימת קניות{groceryRecipes.length > 0 ? ' (' + groceryRecipes.length + ')' : ''}
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleCookingMode}
+                className={
+                  'flex-1 min-w-[7rem] px-3 py-2.5 sm:py-3 rounded-full font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer whitespace-nowrap ' +
+                  (cookingMode ? 'bg-[#14532d] text-white ring-2 ring-[#2a9d8f]' : 'bg-[#2a9d8f] hover:bg-[#238578] text-white')
+                }
+              >
+                👨‍🍳 {cookingMode ? 'מצב בישול פעיל' : 'מצב בישול'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsCookSettingsOpen((prev) => !prev)}
+                aria-label="המרות ועוד"
+                className="flex-1 min-w-[7rem] px-3 py-2.5 sm:py-3 rounded-full bg-[#fdfaf1] hover:bg-[#f3ecd9] border-2 border-[#14532d] text-[#14532d] font-extrabold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
+              >
+                <span>⚙️</span>
+                <span>המרות ועוד</span>
+                {(scaleFactor !== 1 || dietMode !== 'none' || convertToGrams || measureSystem !== 'metric' || tempUnit !== 'C' || showAirFryer) && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-[#f4a7b9]/60 text-[10px] font-black">
+                    {scaleFactor !== 1 ? 'x' + scaleFactor : 'פעיל'}
+                  </span>
+                )}
+              </button>
+            </div>
+          </nav>
 
           {isCookSettingsOpen && (
             <div
               dir="rtl"
               onClick={() => setIsCookSettingsOpen(false)}
-              className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-2.5 sm:p-4"
+              className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-2.5 pb-24 sm:p-4 sm:pb-24"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
@@ -3302,7 +3391,7 @@ export default function Home() {
                       ⚙️
                     </span>
                     <div>
-                      <h3 className="text-sm sm:text-base font-black">הכפלות ופעולות</h3>
+                      <h3 className="text-sm sm:text-base font-black">המרות ועוד</h3>
                       <p className={'text-[11px] ' + mutedTextClass}>
                         השינויים חלים מיד על המצרכים ושלבי ההכנה
                       </p>
@@ -3359,6 +3448,22 @@ export default function Home() {
 <button type='button' disabled={hasRecipeContent===false} onClick={handleCopyRecipe} className={'py-2 px-2 rounded-xl border disabled:opacity-40 text-xs font-extrabold transition-colors cursor-pointer text-center '+inputClass}>{copySuccess?'✓ הועתק':'📋 העתק'}</button>
 </div>
 </div>
+{/* המרת מידות לכל המצרכים — עבר מהחלק העליון ל"המרות ועוד" */}
+                {parsedIngredients.filter((i) => !i.isGroupHeading).length > 0 && (
+                  <GlobalUnitBar
+                    globalUnit={globalUnit}
+                    onChangeGlobalUnit={(u) => {
+                      setGlobalUnit(u);
+                      if (u === 'original') setLineUnits({});
+                    }}
+                    hasOverrides={hasUnitOverrides}
+                    onResetAll={() => {
+                      setGlobalUnit('original');
+                      setLineUnits({});
+                    }}
+                    darkMode={darkMode}
+                  />
+                )}
 {/* רשת 4 כרטיסי השליטה (מותאם לטלפון, טאבלט ומחשב) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* 1. מכפיל כמויות */}
