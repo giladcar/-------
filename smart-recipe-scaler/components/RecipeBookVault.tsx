@@ -60,6 +60,8 @@ export default function RecipeBookVault({
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [exportScope, setExportScope] = useState<BookExportScope>('all');
   const [bookTitle, setBookTitle] = useState<string>('ספר המתכונים המשפחתי שלי');
+  // מסך הספר נפתח במהדורת הספר בלבד; חלק הניהול/עריכה מוסתר עד לחיצה על הכפתור
+  const [isEditingRecipes, setIsEditingRecipes] = useState<boolean>(false);
   const [copiedBook, setCopiedBook] = useState<boolean>(false);
 
   // מצב פעולות מרובות (Bulk Actions), חלון אישור והודעת שחזור (Undo)
@@ -468,6 +470,17 @@ export default function RecipeBookVault({
 
   return (
     <div className="space-y-5">
+      <div className="flex">
+        <button
+          type="button"
+          onClick={() => setIsEditingRecipes((prev) => !prev)}
+          className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs shadow-xs cursor-pointer transition-all"
+        >
+          {isEditingRecipes ? '📚 לספר המתכונים' : '🍳 לעריכת המתכונים'}
+        </button>
+      </div>
+
+      {isEditingRecipes && (
       <section className={'p-4 sm:p-6 rounded-3xl shadow-sm border space-y-4 ' + surfaceClass}>
         {/* כותרת וסרגל ייצוא ספר מתכונים מותאם לנייד וטאבלט */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
@@ -1372,7 +1385,9 @@ export default function RecipeBookVault({
           </div>
         )}
       </section>
+      )}
 
+      {!isEditingRecipes && (
         <section className={'p-4 sm:p-6 rounded-3xl shadow-md border space-y-6 ' + surfaceClass}>
           <div
             style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
@@ -1668,6 +1683,7 @@ export default function RecipeBookVault({
             </div>
           )}
         </section>
+      )}
     </div>
   );
 }
