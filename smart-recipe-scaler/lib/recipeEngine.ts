@@ -323,30 +323,180 @@ export function formatCleanNumber(num: number): string {
 
   const sign = num < 0 ? '-' : '';
   const absNum = Math.abs(num);
+  // מספרים גדולים/מדויקים (למשל 999,999.999) נשארים עשרוניים עם מפרידים
+  if (absNum >= 1000) {
+    return sign + formatNumberWithSeparators(absNum, 3);
+  }
   const whole = Math.floor(absNum);
   const remainder = absNum - whole;
 
-  // שמירה מדויקת על מספרים עשרוניים נפוצים כמו 0.5, 1.5, 2.5, 0.25, 0.75
-  if (Math.abs(remainder - 0.5) < 0.001) {
-    return sign + (whole + 0.5).toString();
-  }
-  if (Math.abs(remainder - 0.25) < 0.001 || Math.abs(remainder - 0.75) < 0.001) {
-    return sign + Number(absNum.toFixed(2)).toString();
-  }
-
+  // שברים נפוצים תמיד כגליפים: ½ ¼ ¾ ⅓ ⅔ ⅛, וגם מעורב כמו 1½ / 2½
   const fractionMap: Array<{ val: number; label: string }> = [
+    { val: 0.5, label: '½' },
+    { val: 0.25, label: '¼' },
+    { val: 0.75, label: '¾' },
     { val: 1 / 3, label: '⅓' },
     { val: 2 / 3, label: '⅔' },
     { val: 0.125, label: '⅛' },
   ];
 
   for (const frac of fractionMap) {
-    if (Math.abs(remainder - frac.val) < 0.025) {
-      return sign + (whole > 0 ? formatNumberWithSeparators(whole, 0) + ' ' + frac.label : frac.label);
+    if (Math.abs(remainder - frac.val) < 0.01) {
+      return sign + (whole > 0 ? whole + frac.label : frac.label);
     }
   }
 
-  return sign + formatNumberWithSeparators(absNum, absNum >= 1000 ? 3 : 2);
+  return sign + formatNumberWithSeparators(absNum, 2);
+}
+
+/** מנקה תבליט/מקף מיותר בתחילת שורה ("-מערבבים", "– מערבבים", "• מערבבים"),
+ *  בלי לגעת במינוס שלפני ספרה ("-5") ובטווחים ("2-3"). */
+export function cleanRecipeLinePrefix(line: string): string {
+  return line
+    .trim()
+    .replace(/^(?:[•*▪▫·]+\s*|[-–—]+\s*(?=[א-תA-Za-z]))/, '')
+    .trim();
+}
+
+const GROUP_HEADING_KNOWN_RE =
+  /^(?:לציפוי|להגשה|לרוטב|לבצק|למילוי|למלית|לקרם|לקישוט|לבסיס|לתחתית|לשכבה(?:\s+\S+)?|לגנאש|לסירופ|לזיגוג|לטופינג|ציפוי|רוטב|בצק|מילוי|מלית|קרם|גנאש|בסיס|תחתית|for\s+the\s+[a-z][a-z\s-]{1,28}|for\s+(?:frosting|glaze|topping|filling|sauce|serving|dough|base|ganache)|to\s+serve|frosting|glaze|topping|filling|sauce|dough|base|ganache|serving)$/i;
+
+const SECTION_LABEL_RE =
+  /^(?:אופן\s+ההכנה|אופן\s+הכנה|שלבי\s+ההכנה|שלבי\s+הכנה|הוראות\s+ההכנה|הוראות\s+הכנה|הוראות|הכנה|ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|הערה|הערות|טיפ|טיפים|שימו\s+לב|שים\s+לב|שלב\s*\d+|instructions?|directions?|steps?|method|ingredients?|notes?|tips?|step\s*\d+)$/i;
+
+const COOKING_VERB_RE =
+  /(?:מחממים|מערבבים|מוסיפים|אופים|מבשלים|מטגנים|מקציפים|חותכים|קוצצים|מקררים|מכניסים|יוצקים|לשים|מרדדים|מתבלים|מגישים|טורפים|מקפלים|משמנים|מניחים|מורחים|מסדרים|ממיסים|מעבירים|מרתיחים|מכסים|מסננים|שוטפים|יוצרים|מרפדים|מרססים|מברישים|הופכים|מפזרים|preheat|mix|stir|add|bake|boil|fry|whisk|chop|slice|cool|pour|knead|simmer|beat|fold|roast|cook|serve|heat|melt|spread|sprinkle)(?=\s|[.,!?;:]|$)/i;
+
+/** מנרמל כותרת קבוצה: מסיר ### כפול, נקודתיים בסוף ו"אופן ההכנה:" מיותר.
+ *  מחזיר '' לכותרת ריקה/מיותרת ("אופן ההכנה: ###"), ו-null אם זו לא כותרת. */
+export function normalizeGroupHeading(raw: string): string | null {
+  let s = cleanRecipeLinePrefix(raw);
+  const hadHashes = /^#{1,6}\s*/.test(s);
+  s = s.replace(/^#{1,6}\s*/, '').trim();
+  // "אופן ההכנה: ### Base" / "אופן ההכנה: ###" / "### אופן ההכנה: ###"
+  s = s.replace(
+    /^(?:אופן\s+ההכנה|אופן\s+הכנה|שלבי\s+ההכנה|הוראות\s+ההכנה|instructions?|directions?|steps?|method)\s*:\s*/i,
+    ''
+  ).trim();
+  s = s.replace(/^#{1,6}\s*/, '').replace(/\s*#{1,6}$/, '').trim();
+  if (!s || /^#{1,6}$/.test(s)) return '';
+  s = s.replace(/^\d+[.)](?!\d)\s*/, '').replace(/\(\d+\)\s*$/, '').trim();
+  s = s.replace(/:\s*$/, '').trim();
+  if (!s || /^#{1,6}$/.test(s)) return '';
+  if (SECTION_LABEL_RE.test(s)) return '';
+  // כותרת קבוצה היא קצרה בלבד; משפט תיאור ארוך אינו כותרת
+  if (s.length > 45 || s.split(/\s+/).length > 6) return null;
+  if (/\d+\s*(?:דקות|שעות|מעלות|גרם|כוס|כף|minutes?|hours?|degrees?|grams?|cups?)/i.test(s)) return null;
+  if (!hadHashes && !GROUP_HEADING_KNOWN_RE.test(s) && COOKING_VERB_RE.test(s)) return null;
+  return s;
+}
+
+const INGREDIENT_START_RE =
+  /^(?:-?\d+(?:[.,]\d+)?(?:\s*\/\s*\d+)?(?:\s*[-–—]\s*-?\d+(?:[.,]\d+)?)?|\d+\s*[½⅓⅔¼¾⅛]|[½⅓⅔¼¾⅛]|חצי|רבע|שליש|שלושת\s+רבעי|שלושה\s+רבעים|שני\s+שלישים|שני\s+שליש|אחד\s+וחצי|אחת\s+וחצי|אחד|אחת|שניים|שתיים|שני|שתי|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|כוסות|כוס|כפות|כף|כפיות|כפית|גרם|גרמים|קילו|ק"ג|מ"ל|מל|ליטר|חבילות|חבילה|קופסאות|קופסה|פחיות|פחית|יחידות|קורט|קמצוץ|קמצוצים|צרור|גביע|מיכל|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten|cups?|tbsp|tablespoons?|tsp|teaspoons?|grams?|kg|ml|liters?|pinch(?:es)?|cans?|packages?|slices?|cloves?)(?:\s|$|[*xX×]|\d|g\b|kg\b|ml\b)/i;
+
+/** מצרך בלי כמות מפורשת שנשאר מצרך (לא שלב ולא נעלם), בלי להמציא מספר. */
+export function isNoQuantityIngredientLine(line: string): boolean {
+  const s = cleanRecipeLinePrefix(line).replace(/^#{1,6}\s*/, '').trim();
+  if (!s || s.length > 45 || s.split(/\s+/).length > 5) return false;
+  if (COOKING_VERB_RE.test(s) || /\d/.test(s)) return false;
+  if (/(?:לפי\s+הטעם|לקישוט|להגשה|to\s+taste|for\s+garnish)\s*$/i.test(s)) {
+    return s.split(/\s+/).length <= 5;
+  }
+  return /^(?:שמנת\s+(?:חמוצה|מתוקה|להקצפה)|שמנת|מלח(?:\s+ופלפל(?:\s+שחור)?)?|פלפל\s+שחור|שמן\s+זית|שמן|סוכר|אבקת\s+סוכר|קקאו|קינמון|פטרוזיליה(?:\s+קצוצה)?|כוסברה(?:\s+קצוצה)?|שמיר(?:\s+קצוץ)?|בזיליקום|אגוזים\s+קצוצים|שקדים\s+פרוסים|פירורי\s+לחם|גבינה\s+מגורדת|פרמזן\s+מגורד|מיץ\s+לימון|גרידת\s+לימון|תמצית\s+וניל|אבקת\s+אפייה|סודה\s+לשתייה|sour\s+cream|heavy\s+cream|salt(?:\s+and\s+pepper)?|black\s+pepper|olive\s+oil|powdered\s+sugar|vanilla\s+extract|baking\s+powder)$/i.test(
+    s
+  );
+}
+
+function looksLikeIngredientRemainder(rest: string, headingIsKnownGroup: boolean): boolean {
+  const s = rest.trim();
+  if (!s || s.length > 110) return false;
+  if (INGREDIENT_START_RE.test(s)) return true;
+  if (isNoQuantityIngredientLine(s)) return true;
+  // אחרי כותרת קבוצה מוכרת, גם מצרך בלי כמות ("לציפוי: שמנת חמוצה")
+  if (
+    headingIsKnownGroup &&
+    s.split(/\s+/).length <= 6 &&
+    !COOKING_VERB_RE.test(s) &&
+    !/\d+\s*(?:דקות|שעות|מעלות|minutes?|hours?|degrees?)/i.test(s) &&
+    !/[.!?]$/.test(s)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * מפצל שורה שבה כותרת קבוצה ומצרך ראשון באותה שורה:
+ * "לציפוי: 100 גרם שוקולד מריר" -> ["### לציפוי", "100 גרם שוקולד מריר"]
+ * "For the frosting: 100g butter" -> ["### For the frosting", "100g butter"]
+ * מחזיר null אם אין פיצול כזה.
+ */
+export function splitGroupHeadingIngredientLine(line: string): string[] | null {
+  let s = cleanRecipeLinePrefix(line);
+  if (!s) return null;
+  // "אופן ההכנה: ###" ודומיו אינם מצרך
+  const withoutSection = s.replace(
+    /^(?:אופן\s+ההכנה|אופן\s+הכנה|שלבי\s+ההכנה|הוראות\s+ההכנה|instructions?|directions?|steps?|method)\s*:\s*/i,
+    ''
+  ).trim();
+  if (withoutSection !== s) {
+    if (!withoutSection || /^#{1,6}$/.test(withoutSection)) return null;
+    s = withoutSection;
+  }
+  const hadHashes = /^#{1,6}\s*/.test(s);
+  const body = s.replace(/^#{1,6}\s*/, '').trim();
+
+  const colonIdx = body.indexOf(':');
+  if (colonIdx >= 2 && colonIdx <= 40) {
+    const rawHeading = body.slice(0, colonIdx).trim();
+    const rest = body.slice(colonIdx + 1).trim();
+    const heading = normalizeGroupHeading(rawHeading);
+    // כותרת קבוצה רק קצרה (עד 5 מילים) — משפט תיאור ארוך לא מסווג ככותרת
+    if (
+      heading &&
+      rawHeading.split(/\s+/).length <= 5 &&
+      !SECTION_LABEL_RE.test(rawHeading) &&
+      looksLikeIngredientRemainder(rest, GROUP_HEADING_KNOWN_RE.test(heading))
+    ) {
+      return ['### ' + heading, cleanRecipeLinePrefix(rest)];
+    }
+    return null;
+  }
+
+  // בלי נקודתיים: "לציפוי 100 גרם שוקולד" / "For the frosting 100g butter"
+  const noColon = body.match(
+    /^(לציפוי|להגשה|לרוטב|לבצק|למילוי|למלית|לקרם|לקישוט|לבסיס|לתחתית|לגנאש|לסירופ|לזיגוג|for\s+the\s+(?:frosting|glaze|topping|filling|sauce|serving|dough|base|ganache))\s+(.+)$/i
+  );
+  if (noColon && looksLikeIngredientRemainder(noColon[2], true)) {
+    const heading = normalizeGroupHeading(noColon[1]);
+    if (heading) return ['### ' + heading, cleanRecipeLinePrefix(noColon[2])];
+  }
+  void hadHashes;
+  return null;
+}
+
+/** מרחיב רשימת שורות: מפצל כותרת קבוצה+מצרך, מנרמל ### וזורק "אופן ההכנה: ###". */
+export function expandGroupHeadingLines(lines: string[]): string[] {
+  const out: string[] = [];
+  for (const raw of lines) {
+    const line = cleanRecipeLinePrefix(String(raw ?? ''));
+    if (!line) continue;
+    const split = splitGroupHeadingIngredientLine(line);
+    if (split) {
+      out.push(...split);
+      continue;
+    }
+    if (/^#{1,6}\s*/.test(line) || /^(?:אופן\s+ההכנה|אופן\s+הכנה|instructions?|directions?|steps?|method)\s*:/i.test(line)) {
+      const heading = normalizeGroupHeading(line);
+      if (heading === '') continue;
+      if (heading) {
+        out.push('### ' + heading);
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return out;
 }
 
 function promoteLargeMetricUnits(
@@ -375,10 +525,18 @@ function promoteLargeMetricUnits(
 
 function formatPluralUnit(amount: number, unit: string | null): string | null {
   if (!unit) return null;
-  const isSingular = Math.abs(amount - 1) < 0.01;
-  if (unit === 'כוס' && !isSingular && amount >= 2) return 'כוסות';
-  if (unit === 'כף' && !isSingular && amount >= 2) return 'כפות';
-  if (unit === 'כפית' && !isSingular && amount >= 2) return 'כפיות';
+  // קמצוץ נשאר קמצוץ בכל כמות (לא "קמצוצים")
+  if (unit === 'קמצוץ' || unit === 'קמצוצים') return 'קמצוץ';
+  // עד 1 (כולל ½ כוס) יחיד, מעל 1 ריבוי (1½ כוסות, 2 כפות)
+  const plural = amount > 1.001;
+  if (unit === 'כוס' || unit === 'כוסות') return plural ? 'כוסות' : 'כוס';
+  if (unit === 'כף' || unit === 'כפות') return plural ? 'כפות' : 'כף';
+  if (unit === 'כפית' || unit === 'כפיות') return plural ? 'כפיות' : 'כפית';
+  if (unit === 'חבילה' || unit === 'חבילות') return plural ? 'חבילות' : 'חבילה';
+  if (unit === 'קופסה' || unit === 'קופסאות') return plural ? 'קופסאות' : 'קופסה';
+  if (unit === 'פחית' || unit === 'פחיות') return plural ? 'פחיות' : 'פחית';
+  if (unit === 'גביע' || unit === 'גביעים') return plural ? 'גביעים' : 'גביע';
+  if (unit === 'מיכל' || unit === 'מיכלים') return plural ? 'מיכלים' : 'מיכל';
   return unit;
 }
 
@@ -477,7 +635,7 @@ function formatUsMeasurement(
 
 export function normalizeMultiplicationInIngredientLine(line: string): string {
   // הסרת תבליטים בלבד — לעולם לא מוחקים סימן מינוס שלפני ספרה (כמו -5)
-  const s = line.trim().replace(/^(?:[•*▪▫]\s+|[-–—]\s+)/, '');
+  const s = cleanRecipeLinePrefix(line);
   if (!s) return s;
 
   if (/^(?:תבנית\s*)?\d{2}\s*[*xX×]\s*\d{2}(?:\s*ס"מ)?$/i.test(s)) {
@@ -539,7 +697,9 @@ export function parseAndScaleLine(
   const optionalRegex = /\s*\(?\s*לא\s+חובה\s*\)?\s*/gi;
   const isOptional = optionalRegex.test(line);
   const lineWithoutOptional = line.replace(optionalRegex, ' ').replace(/\s+/g, ' ').trim();
-  const trimmed = normalizeMultiplicationInIngredientLine(lineWithoutOptional);
+  // "לציפוי: 100 גרם שוקולד" — הכותרת מופרדת בייבוא; כאן מחשבים את המצרך עצמו
+  const groupSplit = splitGroupHeadingIngredientLine(lineWithoutOptional);
+  const trimmed = normalizeMultiplicationInIngredientLine(groupSplit ? groupSplit[1] : lineWithoutOptional);
 
   if (!trimmed) {
     return {
@@ -568,6 +728,7 @@ export function parseAndScaleLine(
     'צרור',
     'קורט',
     'קמצוץ',
+    'קמצוצים',
     'גביע',
     'גביעים',
     'מיכל',
@@ -588,7 +749,7 @@ export function parseAndScaleLine(
   const unitsPattern = sortedUnits.map((u) => u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
 
   const singleNumToken =
-    '(?:אחד וחצי|אחת וחצי|שניים וחצי|שתיים וחצי|שלושת רבעי|שלושה רבעים|שני שלישים|שני שליש|one and a half|two and a half|חצי|רבע|שליש|אחד|אחת|שניים|שתיים|שני|שתי|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten|-?\\d+\\s+\\d+\\/\\d+|-?\\d+\\/\\d+|-?\\d+(?:[.,]\\d+)?|[½⅓⅔¼¾⅛])';
+    '(?:אחד וחצי|אחת וחצי|שניים וחצי|שתיים וחצי|שלושת רבעי|שלושה רבעים|שני שלישים|שני שליש|one and a half|two and a half|חצי|רבע|שליש|אחד|אחת|שניים|שתיים|שני|שתי|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten|-?\\d+\\s*[½⅓⅔¼¾⅛]|-?\\d+\\s+\\d+\\/\\d+|-?\\d+\\/\\d+|-?\\d+(?:[.,]\\d+)?|[½⅓⅔¼¾⅛])';
 
   // 1. בדיקת טווח כמויות: למשל "2-3 ביצים" או "2-3 apples" או "100-150g flour"
   const rangeRegex = new RegExp(
@@ -640,7 +801,8 @@ export function parseAndScaleLine(
       }
     }
     const formattedRange = formatCleanNumber(scaledMin) + '-' + formatCleanNumber(scaledMax);
-    const unitStr = rawUnit ? ' ' + rawUnit : '';
+    const rangeUnit = formatPluralUnit(scaledMax, rawUnit);
+    const unitStr = rangeUnit ? ' ' + rangeUnit : '';
     const roundingHint = buildIndivisibleRoundingHint(scaledMax, ingName);
 
     return {
@@ -1017,16 +1179,22 @@ export function stripTimerUiArtifacts(text: string): string {
 }
 
 export function splitStepHeadingAndBody(line: string): { heading: string | null; body: string } {
-  const trimmed = stripTimerUiArtifacts(line);
+  const trimmed = cleanRecipeLinePrefix(stripTimerUiArtifacts(line));
   if (!trimmed) return { heading: null, body: '' };
 
-  if (trimmed.startsWith('### ')) {
-    const cleanExisting = trimmed
-      .replace(/^###\s+/, '')
-      .replace(/^\(\d+\)\s*/, '')
-      .replace(/^\d+[.)](?!\d)\s*/, '')
-      .trim();
-    return { heading: cleanExisting, body: '' };
+  // "אופן ההכנה: ###" מיותר; "אופן ההכנה: ### Base" -> כותרת נקייה Base
+  if (/^(?:אופן\s+ההכנה|אופן\s+הכנה|שלבי\s+ההכנה|הוראות\s+ההכנה|instructions?|directions?|steps?|method)\s*:\s*(?:#{1,6}\s*)?[^:]*$/i.test(trimmed) &&
+      /#{1,6}/.test(trimmed)) {
+    const heading = normalizeGroupHeading(trimmed);
+    return heading ? { heading, body: '' } : { heading: null, body: '' };
+  }
+
+  if (/^#{1,6}\s*/.test(trimmed)) {
+    const heading = normalizeGroupHeading(trimmed);
+    if (heading === '') return { heading: null, body: '' };
+    if (heading) return { heading, body: '' };
+    // ### לפני משפט ארוך: לא כותרת, שומרים את הטקסט בלי הסמן
+    return { heading: null, body: trimmed.replace(/^#{1,6}\s*/, '').trim() };
   }
 
   const hasParenNumberPrefix = /^\(\d+\)\s*/.test(trimmed);
@@ -1038,7 +1206,8 @@ export function splitStepHeadingAndBody(line: string): { heading: string | null;
   if (
     withoutStepNum.endsWith(':') &&
     withoutStepNum.length >= 3 &&
-    withoutStepNum.length <= 65 &&
+    withoutStepNum.length <= 42 &&
+    withoutStepNum.split(/\s+/).length <= 6 &&
     !/\d+\s*(?:דקות|מעלות|כוס|כף|גרם|minutes?|degrees?|cups?|grams?)/i.test(withoutStepNum)
   ) {
     const cleanH = withoutStepNum.slice(0, -1).trim();
@@ -1061,28 +1230,30 @@ export function splitStepHeadingAndBody(line: string): { heading: string | null;
     ) ||
     (!withoutStepNum.endsWith('.') &&
       withoutStepNum.length >= 10 &&
-      withoutStepNum.length <= 75 &&
+      withoutStepNum.length <= 45 &&
+      withoutStepNum.split(/\s+/).length <= 6 &&
       /(?:טבעוני|ללא\s+גלוטן|ללא\s+סוכר|אפוי|מטוגנ|קלאסי|גרסת|בגרסה)/i.test(withoutStepNum));
 
   if (
     !hasActiveCookingAction &&
     !startsWithAmount &&
     withoutStepNum.length >= 5 &&
-    withoutStepNum.length <= 80 &&
+    withoutStepNum.length <= 48 &&
+    withoutStepNum.split(/\s+/).length <= 7 &&
     (hasParenNumberPrefix || looksLikeSubRecipeTitle)
   ) {
     return { heading: withoutStepNum, body: '' };
   }
 
   const colonIdx = withoutStepNum.indexOf(':');
-  if (colonIdx >= 3 && colonIdx <= 48) {
+  if (colonIdx >= 3 && colonIdx <= 34) {
     const candidateHeading = withoutStepNum.slice(0, colonIdx).trim();
     const restBody = withoutStepNum.slice(colonIdx + 1).trim();
     const isNotNoteOrStepLabel =
       !/^(?:הערה|טיפ|שימו לב|שים לב|שלב\s*\d+|אופן ההכנה|הוראות|note|tip|step\s*\d+)$/i.test(candidateHeading) &&
       !/\d+\s*(?:כוס|כף|כפית|גרם|דקות|מעלות)/.test(candidateHeading);
 
-    if (isNotNoteOrStepLabel && restBody.length >= 8) {
+    if (isNotNoteOrStepLabel && candidateHeading.split(/\s+/).length <= 5 && restBody.length >= 8) {
       return { heading: candidateHeading, body: restBody };
     }
   }
@@ -1094,7 +1265,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
   const lines = rawText
     .split(/\r?\n/)
     // לעולם לא למחוק מינוס שלפני ספרה (כגון -5 גרם סוכר)
-    .map((l) => l.replace(/^(?:[•*▪▫]+\s*|[-–—]+\s+)/, '').trim())
+    .map((l) => cleanRecipeLinePrefix(l))
     .filter((l) => l.length > 0);
 
   const ingredientHeaders = /^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|ingredients?)\s*:?\s*$/i;
@@ -1127,6 +1298,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     'שני',
     'שתי',
     'קמצוץ',
+    'קמצוצים',
     'אחד וחצי',
     'אחת וחצי',
     'אחד',
@@ -1152,7 +1324,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
 
   // תמיכה גם במספרים עשרוניים עם נקודה ופסיק (2.5, 2,5), שברים (1/0, 1/2), שליליים (-5) ויחידות אנגלית צמודות (200g)
   const startsWithAmountOrUnit = new RegExp(
-    '^(?:-?\\d+(?:[.,]\\d+)?(?:/\\d+)?(?:\\s*[-–—]\\s*-?\\d+(?:[.,]\\d+)?)?|[½⅓⅔¼¾⅛]|' +
+    '^(?:-?\\d+\\s*[½⅓⅔¼¾⅛]|-?\\d+(?:[.,]\\d+)?(?:/\\d+)?(?:\\s*[-–—]\\s*-?\\d+(?:[.,]\\d+)?)?|[½⅓⅔¼¾⅛]|' +
       unitWords.join('|') +
       ')(?:\\s|$|/|[*xX×]|g\\b|kg\\b|ml\\b|l\\b)',
     'i'
@@ -1171,6 +1343,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     if (timeOrTempInstructionRegex.test(withoutParens)) return false;
     if (actionVerbRegex.test(withoutParens)) return false;
     if (startsWithAmountOrUnit.test(withoutParens)) return true;
+    if (isNoQuantityIngredientLine(withoutParens)) return true;
     if (/\b(?:to taste|לפי הטעם)\b/i.test(withoutParens) && withoutParens.split(/\s+/).length <= 5) {
       return true;
     }
@@ -1178,7 +1351,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
   };
 
   const pushStepWithHeadingCheck = (stepCandidate: string) => {
-    const cleanedCandidate = stripTimerUiArtifacts(stepCandidate);
+    const cleanedCandidate = cleanRecipeLinePrefix(stripTimerUiArtifacts(stepCandidate));
     if (!cleanedCandidate) return;
     const split = splitStepHeadingAndBody(cleanedCandidate);
     if (split.heading) {
@@ -1186,7 +1359,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
       if (cleanH) steps.push('### ' + cleanH);
     }
     if (split.body) {
-      const cleanB = stripTimerUiArtifacts(split.body);
+      const cleanB = cleanRecipeLinePrefix(stripTimerUiArtifacts(split.body));
       if (cleanB) steps.push(cleanB);
     }
   };
@@ -1197,6 +1370,22 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
 
     if (/^0?\d{1,2}$/.test(rawLine)) {
       section = 'steps';
+      continue;
+    }
+
+    // כותרת קבוצה + מצרך באותה שורה ("לציפוי: 100 גרם שוקולד") -> כותרת + מצרך רגיל
+    const groupSplit = splitGroupHeadingIngredientLine(rawLine);
+    if (groupSplit) {
+      section = 'ingredients';
+      inIngredientGroup = true;
+      ingredients.push(groupSplit[0], groupSplit[1]);
+      continue;
+    }
+
+    // שורת מנות/זמן בלבד אינה מצרך ואינה שלב (נשמרת בשדות מובנים ב-parser)
+    if (/^(?:(?:מספר\s+)?מנות|סועדים|servings?|serves|yield)\s*:\s*\d+(?:\s*[-–]\s*\d+)?\s*(?:מנות|סועדים|servings?)?\s*$/i.test(rawLine) ||
+        /^(?:כ-?\s*)?\d+(?:\s*[-–]\s*\d+)?\s+(?:מנות|סועדים|servings?)\s*$/i.test(rawLine) ||
+        /^(?:זמן\s+(?:הכנה|אפייה|אפיה|בישול|כולל|כללי)|prep(?:aration)?\s+time|cook(?:ing)?\s+time|total\s+time)\s*:\s*.+$/i.test(rawLine)) {
       continue;
     }
 
@@ -1241,10 +1430,17 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
       const cleanH = stripTimerUiArtifacts(subHeaderCheck.heading);
       if (!cleanH) continue;
       // כותרות קבוצת מצרכים כמו "לציפוי:" / "להגשה:" / "למילוי:" יישמרו תמיד כקבוצת מצרכים כשיש אחריהן מצרכים
-      const isIngredientGroupHeader = /^(?:לציפוי|להגשה|למילוי|לרוטב|לבצק|לקרם|לקישוט|for\s+the\s+(?:frosting|glaze|topping|filling|sauce|serving))(?:\s|:|$)/i.test(
+      const isIngredientGroupHeader = /^(?:לציפוי|להגשה|למילוי|למלית|לרוטב|לבצק|לקרם|לקישוט|לבסיס|לתחתית|לגנאש|לסירופ|לזיגוג|ציפוי|רוטב|בצק|מילוי|קרם|גנאש|בסיס|for\s+the\s+[a-z][a-z\s-]*|frosting|glaze|topping|filling|sauce|dough|base|ganache)(?:\s|:|$)/i.test(
         cleanH
       );
-      if (nextIsIngredient || isIngredientGroupHeader || section === 'ingredients') {
+      const nextIsCookingStep =
+        nextLineClean.length > 0 &&
+        !nextIsIngredient &&
+        (actionVerbRegex.test(nextLineClean) || timeOrTempInstructionRegex.test(nextLineClean));
+      if (
+        !nextIsCookingStep &&
+        (nextIsIngredient || isIngredientGroupHeader || section === 'ingredients')
+      ) {
         section = 'ingredients';
         inIngredientGroup = isIngredientGroupHeader;
         ingredients.push('### ' + cleanH);
@@ -1287,7 +1483,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
         !actionVerbRegex.test(coreNoParens) &&
         !timeOrTempInstructionRegex.test(coreNoParens) &&
         cleanNoNum.length <= 95;
-      if ((isIngredientCandidate(cleanNoNum) || groupItem) && !/^\d+[.)](?!\d)\s+/.test(rawLine)) {
+      if ((isIngredientCandidate(cleanNoNum) || groupItem || (ingredients.length > 0 && isNoQuantityIngredientLine(cleanNoNum))) && !/^\d+[.)](?!\d)\s+/.test(rawLine)) {
         ingredients.push(cleanNoNum);
       } else {
         inIngredientGroup = false;
@@ -1308,11 +1504,17 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     }
   }
 
-  const cleanedIngredients = ingredients.filter((item, idx, arr) => {
+  const cleanedSteps = expandGroupHeadingLines(steps).filter((item, idx, arr) => {
     if (!item.startsWith('### ')) return true;
     const next = arr[idx + 1];
     return Boolean(next && !next.startsWith('### '));
   });
 
-  return { ingredients: cleanedIngredients, steps };
+  const cleanedIngredients = expandGroupHeadingLines(ingredients).filter((item, idx, arr) => {
+    if (!item.startsWith('### ')) return true;
+    const next = arr[idx + 1];
+    return Boolean(next && !next.startsWith('### '));
+  });
+
+  return { ingredients: cleanedIngredients, steps: cleanedSteps };
 }

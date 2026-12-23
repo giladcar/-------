@@ -13,6 +13,8 @@ export interface SavedRecipeItem {
   dietMode: DietMode;
   convertToGrams: boolean;
   createdAt: string;
+  equipment?: string[];
+  notes?: string[];
 }
 
 export type BookExportScope = 'all' | 'selected' | 'favorites';
@@ -99,6 +101,12 @@ export function normalizeSavedRecipes(value: unknown): SavedRecipeItem[] {
         : 'none') as SavedRecipeItem['dietMode'],
       convertToGrams: r.convertToGrams === true,
       createdAt: typeof r.createdAt === 'string' ? r.createdAt : new Date(0).toISOString(),
+      equipment: Array.isArray(r.equipment)
+        ? r.equipment.filter((e): e is string => typeof e === 'string' && e.trim().length > 0).slice(0, 40)
+        : undefined,
+      notes: Array.isArray(r.notes)
+        ? r.notes.filter((n): n is string => typeof n === 'string' && n.trim().length > 0).slice(0, 60)
+        : undefined,
     });
   }
   return out;
@@ -131,13 +139,57 @@ export function persistSavedRecipes(items: SavedRecipeItem[]): boolean {
   }
 }
 
+function normalizeRecipeIdentityText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\u200e\u200f]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** זהה לגמרי: כותרת מנורמלת + מצרכים ושלבים זהים אחרי נרמול.
+ *  מתכונים שונים עם אותו שם אינם זהים. */
+export function isSameSavedRecipe(a: SavedRecipeItem, b: SavedRecipeItem): boolean {
+  return (
+    normalizeRecipeIdentityText(a.title) === normalizeRecipeIdentityText(b.title) &&
+    normalizeRecipeIdentityText(a.rawIngredients) === normalizeRecipeIdentityText(b.rawIngredients) &&
+    normalizeRecipeIdentityText(a.rawSteps) === normalizeRecipeIdentityText(b.rawSteps) &&
+    normalizeRecipeIdentityText(a.rawIngredients).length > 0
+  );
+}
+
+export function findDuplicateSavedRecipe(
+  items: SavedRecipeItem[],
+  candidate: SavedRecipeItem
+): SavedRecipeItem | undefined {
+  return items.find((item) => item.id !== candidate.id && isSameSavedRecipe(item, candidate));
+}
+
+/**
+ * מניעת כפילות בתצוגה בלבד: לא מוחק מהאחסון ולא משנה את הרשימה המקורית.
+ * שומר את המופע הראשון (או מועדף אם רק הוא מסומן כמועדף).
+ */
+export function dedupeSavedRecipesForDisplay(items: SavedRecipeItem[]): SavedRecipeItem[] {
+  const out: SavedRecipeItem[] = [];
+  for (const item of items) {
+    const idx = out.findIndex((existing) => isSameSavedRecipe(existing, item));
+    if (idx === -1) {
+      out.push(item);
+    } else if (item.favorite && !out[idx].favorite) {
+      out[idx] = item;
+    }
+  }
+  return out;
+}
+
 export function groupRecipesByCategory(items: SavedRecipeItem[]): Array<{
   category: string;
   subGroups: Array<{ subCategory: string; recipes: SavedRecipeItem[] }>;
 }> {
   const catMap = new Map<string, Map<string, SavedRecipeItem[]>>();
 
-  for (const r of items) {
+  for (const r of dedupeSavedRecipesForDisplay(items)) {
     const cat = (r.category || 'כללי').trim() || 'כללי';
     const sub = (r.subCategory || 'כללי').trim() || 'כללי';
 

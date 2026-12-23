@@ -1,6 +1,16 @@
 import { lookup } from 'node:dns/promises';
-import { parseRecipeAndNotes } from './smartRecipeParser';
-import { cleanDetectedRecipeTitle } from './recipeEngine';
+import {
+  extractEquipmentFromText,
+  extractRecipeServings,
+  extractRecipeTimes,
+  parseRecipeAndNotes,
+} from './smartRecipeParser';
+import {
+  cleanDetectedRecipeTitle,
+  cleanRecipeLinePrefix,
+  expandGroupHeadingLines,
+  splitGroupHeadingIngredientLine,
+} from './recipeEngine';
 
 export interface ExtractedRecipePayload {
   title: string;
@@ -10,6 +20,7 @@ export interface ExtractedRecipePayload {
   notes: string[];
   sourceMethod?: string;
   yieldText?: string;
+  servings?: number;
   prepTimeText?: string;
   cookTimeText?: string;
   totalTimeText?: string;
@@ -52,7 +63,7 @@ function isPrivateOrReservedIp(ip: string): boolean {
 
 export function assertPublicHttpUrl(raw: string): URL {
   let url: URL;
-  try { url = new URL(raw.trim()); } catch {
+  try { url = new URL(raw.replace(/\s+/g, '')); } catch {
     throw new RecipeFetchError('invalid', 'כתובת הקישור אינה תקינה. ודא שהיא מתחילה ב-http:// או https://');
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
@@ -207,6 +218,30 @@ function isBlockedPage(content: string): boolean {
   return false;
 }
 
+/** URL מקור כיחידה אחת: בלי רווחים/שבירות בתוך %D7 וכו'. */
+export function cleanSourceUrl(raw: string | undefined | null): string {
+  if (!raw) return '';
+  const joined = String(raw).replace(/\s+/g, '').replace(/[),.;]+$/, '');
+  try {
+    const url = new URL(joined);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    return url.toString();
+  } catch {
+    return '';
+  }
+}
+
+function repairUrlsInText(text: string): string {
+  let out = text;
+  // רווח שנשבר בתוך אחוז-קידוד: ".../%D7 %A9..." -> ".../%D7%A9..."
+  for (let i = 0; i < 8; i++) {
+    const next = out.replace(/(https?:\/\/\S*?)\s+(%[0-9A-Fa-f]{2}\S*)/g, '$1$2');
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
 function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRecipePayload | null {
   const isNoiseLine = (line: string) => {
     const trimmed = line.trim();
@@ -218,22 +253,22 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
     return false;
   };
 
-  const cleanIngredients = payload.ingredients
-    .map((i) => i.trim())
-    .filter((i) => !isNoiseLine(i) && i.length >= 2);
+  const cleanIngredients = expandGroupHeadingLines(
+    payload.ingredients.map((i) => cleanRecipeLinePrefix(i)).filter((i) => !isNoiseLine(i) && i.length >= 2)
+  );
 
-  const cleanSteps = payload.steps
-    .map((s) => s.trim())
-    .filter((s) => !isNoiseLine(s) && s.length >= 3);
+  const cleanSteps = expandGroupHeadingLines(
+    payload.steps.map((s) => cleanRecipeLinePrefix(s)).filter((s) => !isNoiseLine(s) && s.length >= 3)
+  );
 
   const groupHeaderRe =
-    /^(?:###\s*)?(לציפוי|להגשה|למילוי|לבצק|לרוטב|למלית|לקישוט|לקרם|for\s+the\s+(?:frosting|glaze|topping|filling|sauce|serving))\s*:?$/i;
+    /^(?:###\s*)?(לציפוי|להגשה|למילוי|לבצק|לרוטב|למלית|לקישוט|לקרם|לבסיס|לתחתית|לגנאש|לסירופ|לזיגוג|ציפוי|רוטב|בצק|מילוי|קרם|גנאש|בסיס|for\s+the\s+[a-z][a-z\s-]*|frosting|glaze|topping|filling|sauce|dough|base|ganache)\s*:?$/i;
   const cleanEquipment = payload.equipment
     .map((e) => e.trim())
     .filter((e) => !isNoiseLine(e) && !groupHeaderRe.test(e));
 
   const cleanNotes = payload.notes
-    .map((n) => n.trim())
+    .map((n) => repairUrlsInText(n.trim()))
     .filter((n) => !isNoiseLine(n));
 
   let cleanTitle = cleanDetectedRecipeTitle(payload.title || '');
@@ -253,7 +288,7 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
   }
 
   const groupedIngredients = cleanIngredients.map((line) =>
-    /^(?:לציפוי|להגשה|למילוי|לבצק|לרוטב|למלית|לקישוט|for the [a-z ]{2,30})\s*:?$/i.test(line)
+    /^(?:לציפוי|להגשה|למילוי|למלית|לבצק|לרוטב|לקרם|לקישוט|לבסיס|לתחתית|לגנאש|ציפוי|רוטב|בצק|מילוי|קרם|גנאש|בסיס|for the [a-z ]{2,30}|frosting|glaze|topping|filling|sauce|dough|base|ganache)\s*:?$/i.test(line)
       ? '### ' + line.replace(/:\s*$/, '')
       : line
   );
@@ -266,6 +301,16 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
   const movedGroupItems: string[] = [];
   let inIngredientGroup = false;
   for (const step of cleanSteps) {
+    const groupSplit = splitGroupHeadingIngredientLine(step);
+    if (groupSplit) {
+      inIngredientGroup = true;
+      for (const item of groupSplit) {
+        if (!groupedIngredients.includes(item) && !movedGroupItems.includes(item)) {
+          movedGroupItems.push(item);
+        }
+      }
+      continue;
+    }
     const groupMatch = step.match(groupHeaderRe);
     if (groupMatch) {
       inIngredientGroup = true;
@@ -294,19 +339,38 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
     const next = arr[idx + 1];
     return Boolean(next && !next.startsWith('### '));
   });
+
+  // כלים שהופיעו במפורש בשלבים (תנור/קיסם/סיר לגנאש...) ולא הגיעו מהמקור
+  const finalEquipment = [...cleanEquipment];
+  for (const eq of extractEquipmentFromText(keptSteps.join('\n') + '\n' + cleanNotes.join('\n'))) {
+    if (!finalEquipment.some((existing) => existing === eq || existing.startsWith(eq + ' '))) {
+      finalEquipment.push(eq);
+    }
+  }
+
+  // מנות/זמן בשדות מובנים, לא רק בהערות
+  const metaText = [payload.yieldText || '', ...cleanNotes, ...keptSteps].join('\n');
+  const yieldText = (payload.yieldText || '').trim() || undefined;
+  const servings =
+    payload.servings ??
+    (yieldText ? extractRecipeServings(yieldText) : undefined) ??
+    extractRecipeServings(metaText);
+  const times = extractRecipeTimes(metaText);
+
   return {
     title: cleanTitle,
     ingredients: finalIngredients,
-    steps: keptSteps,
-    equipment: cleanEquipment,
+    steps: expandGroupHeadingLines(keptSteps),
+    equipment: finalEquipment,
     notes: cleanNotes,
     sourceMethod: payload.sourceMethod,
-    yieldText: payload.yieldText,
-    prepTimeText: payload.prepTimeText,
-    cookTimeText: payload.cookTimeText,
-    totalTimeText: payload.totalTimeText,
-    imageUrl: payload.imageUrl,
-    sourceUrl: payload.sourceUrl,
+    yieldText,
+    servings,
+    prepTimeText: payload.prepTimeText || times.prepTimeText,
+    cookTimeText: payload.cookTimeText || times.cookTimeText,
+    totalTimeText: payload.totalTimeText || times.totalTimeText,
+    imageUrl: cleanSourceUrl(payload.imageUrl) || undefined,
+    sourceUrl: cleanSourceUrl(payload.sourceUrl) || undefined,
   };
 }
 
@@ -451,8 +515,8 @@ async function extractWithGeminiIfConfigured(
     const prompt =
       'Extract the cooking/baking recipe from the text below. Return ONLY valid JSON with keys: ' +
       '"title" (string), "ingredients" (array of strings with exact quantities), "equipment" (array of strings for tools/pans/appliances), ' +
-      '"steps" (array of strings, prefix subheadings with "### "), "notes" (array of strings). ' +
-      'Rules: copy the exact title from the text (never an ingredient line); preserve every quantity exactly including decimals like 2.5, comma decimals, fractions and ranges like 2-3; keep ingredient group headings (for example לציפוי / להגשה) as "### heading" inside ingredients and keep following items as ingredients; keep each step separate, do not merge steps; equipment ONLY if explicitly mentioned in the text, never invent tools; ignore hashtags, mentions, link-in-bio and social fluff. ' +
+      '"steps" (array of strings, prefix subheadings with "### "), "notes" (array of strings), "yieldText" (string, servings/yield if stated), "prepTimeText", "cookTimeText", "totalTimeText" (strings if stated). ' +
+      'Rules: copy the exact title from the text (never an ingredient line); preserve every quantity exactly including decimals like 2.5, comma decimals, fractions and ranges like 2-3; keep ingredient group headings (for example לציפוי / להגשה) as "### heading" inside ingredients and keep following items as ingredients; if a heading and the first ingredient share one line (לציפוי: 100 גרם שוקולד / For the frosting: 100g butter), split them into "### heading" plus a separate ingredient line; keep ingredients without a quantity (שמנת חמוצה) as ingredient lines, never invent a quantity; keep each step separate, do not merge steps; equipment ONLY if explicitly mentioned in the text, never invent tools; ignore hashtags, mentions, link-in-bio and social fluff. ' +
       'Keep original language (Hebrew/English). Ignore ads, comments, and navigation.\n\n' +
       trimmedText;
 
@@ -484,6 +548,10 @@ async function extractWithGeminiIfConfigured(
       steps: Array.isArray(parsed.steps) ? parsed.steps.map(String) : [],
       equipment: Array.isArray(parsed.equipment) ? parsed.equipment.map(String).filter((e: string) => { const noun = e.trim().split(/\s+/)[0]; return noun.length >= 3 && plainText.includes(noun); }) : [],
       notes: Array.isArray(parsed.notes) ? parsed.notes.map(String) : [],
+      yieldText: typeof parsed.yieldText === 'string' ? parsed.yieldText : undefined,
+      prepTimeText: typeof parsed.prepTimeText === 'string' ? parsed.prepTimeText : undefined,
+      cookTimeText: typeof parsed.cookTimeText === 'string' ? parsed.cookTimeText : undefined,
+      totalTimeText: typeof parsed.totalTimeText === 'string' ? parsed.totalTimeText : undefined,
       sourceMethod: methodLabel + ' + AI',
     });
   } catch {
@@ -517,6 +585,10 @@ export async function parsePlainTextForRecipe(
     notes: smart.notes,
     sourceMethod: methodLabel,
     yieldText: smart.yieldText,
+    servings: smart.servings,
+    prepTimeText: smart.prepTimeText,
+    cookTimeText: smart.cookTimeText,
+    totalTimeText: smart.totalTimeText,
   });
   if (candidate) return candidate;
 
@@ -553,7 +625,11 @@ export async function parseHtmlForRecipe(
 
         const steps = extractInstructionsFromJsonLd(recipeNode.recipeInstructions);
         const yieldRaw = recipeNode.recipeYield;
-        const yieldText = Array.isArray(yieldRaw) ? String(yieldRaw[0] || '') : yieldRaw ? String(yieldRaw) : '';
+        const yieldText = Array.isArray(yieldRaw)
+          ? String(yieldRaw.find((y) => /\d/.test(String(y))) ?? yieldRaw[0] ?? '')
+          : yieldRaw
+          ? String(yieldRaw)
+          : '';
         const durationText = (v: unknown) => {
           if (typeof v !== 'string') return '';
           const m = v.match(/^P(?:\d+D)?T(?:(\d+)H)?(?:(\d+)M)?/i);
@@ -576,9 +652,18 @@ export async function parseHtmlForRecipe(
             notes: smartExtras.notes,
             sourceMethod: methodLabel + ' • JSON-LD',
             yieldText: yieldText || smartExtras.yieldText,
-            prepTimeText: durationText(recipeNode.prepTime),
-            cookTimeText: durationText(recipeNode.cookTime),
-            totalTimeText: durationText(recipeNode.totalTime),
+            servings: smartExtras.servings,
+            prepTimeText: durationText(recipeNode.prepTime) || smartExtras.prepTimeText,
+            cookTimeText: durationText(recipeNode.cookTime) || smartExtras.cookTimeText,
+            totalTimeText:
+              durationText(recipeNode.totalTime) ||
+              (() => {
+                const prep = durationText(recipeNode.prepTime).match(/(\d+)/);
+                const cook = durationText(recipeNode.cookTime).match(/(\d+)/);
+                return prep && cook
+                  ? Number(prep[1]) + Number(cook[1]) + ' דקות'
+                  : smartExtras.totalTimeText || '';
+              })(),
             imageUrl: /^https?:\/\//i.test(imageUrl) ? imageUrl : '',
           });
           if (candidate) return candidate;
@@ -612,6 +697,11 @@ export async function parseHtmlForRecipe(
       equipment: smartExtras.equipment,
       notes: smartExtras.notes,
       sourceMethod: methodLabel + ' • Microdata',
+      yieldText: smartExtras.yieldText,
+      servings: smartExtras.servings,
+      prepTimeText: smartExtras.prepTimeText,
+      cookTimeText: smartExtras.cookTimeText,
+      totalTimeText: smartExtras.totalTimeText,
     });
     if (candidate) return candidate;
   }
@@ -639,6 +729,11 @@ export async function parseHtmlForRecipe(
       equipment: smartExtras.equipment,
       notes: smartExtras.notes,
       sourceMethod: methodLabel + ' • Recipe Card',
+      yieldText: smartExtras.yieldText,
+      servings: smartExtras.servings,
+      prepTimeText: smartExtras.prepTimeText,
+      cookTimeText: smartExtras.cookTimeText,
+      totalTimeText: smartExtras.totalTimeText,
     });
     if (candidate) return candidate;
   }
@@ -658,6 +753,10 @@ export async function parseHtmlForRecipe(
     notes: smart.notes,
     sourceMethod: methodLabel + ' • Smart Parser',
     yieldText: smart.yieldText,
+    servings: smart.servings,
+    prepTimeText: smart.prepTimeText,
+    cookTimeText: smart.cookTimeText,
+    totalTimeText: smart.totalTimeText,
   });
   if (localCandidate) return localCandidate;
 
@@ -748,7 +847,7 @@ async function tryDirectMain(normalizedUrl: string): Promise<DirectOutcome> {
       return { payload: null, status: res.status, blocked: true, networkError: false };
     }
     const extracted = await parseHtmlForRecipe(res.text, 'Direct Fetch');
-    if (extracted) extracted.sourceUrl = res.finalUrl;
+    if (extracted) extracted.sourceUrl = cleanSourceUrl(res.finalUrl) || extracted.sourceUrl;
     return { payload: extracted, status: res.status, blocked: false, networkError: false };
   } catch (err) {
     if (err instanceof RecipeFetchError && (err.kind === 'invalid' || err.kind === 'not_found')) throw err;
@@ -882,7 +981,7 @@ export async function fetchRecipeFromUrlSmart(rawUrl: string): Promise<Extracted
   ]);
   const first = direct.payload || wp;
   if (first) {
-    if (!first.sourceUrl) first.sourceUrl = normalizedUrl;
+    first.sourceUrl = cleanSourceUrl(first.sourceUrl) || cleanSourceUrl(normalizedUrl);
     return first;
   }
   // הדף נטען בהצלחה אבל אין בו מתכון: זו לא חומת אש
@@ -901,7 +1000,7 @@ export async function fetchRecipeFromUrlSmart(rawUrl: string): Promise<Extracted
       tryWaybackMachine(normalizedUrl),
       tryProxyAndCloudReaders(normalizedUrl),
     ]);
-    if (!fallback.sourceUrl) fallback.sourceUrl = normalizedUrl;
+    fallback.sourceUrl = cleanSourceUrl(fallback.sourceUrl) || cleanSourceUrl(normalizedUrl);
     return fallback;
   } catch {
     if (direct.blocked) {

@@ -90,7 +90,7 @@ function recipeTags(rec: SavedRecipeItem): string[] {
     tags.push(rec.subCategory);
   if (rec.dietMode === 'gluten-free') tags.push('ללא גלוטן');
   else if (rec.dietMode === 'vegan') tags.push('טבעוני');
-  tags.push(rec.targetServings + ' מנות');
+  tags.push(servingsLabel(rec.targetServings));
   if (rec.favorite) tags.push('מועדף ⭐');
   return tags.slice(0, 3);
 }
@@ -104,6 +104,277 @@ function splitNotes(steps: string[]): { steps: string[]; notes: string[] } {
     else main.push(st);
   }
   return { steps: main, notes };
+}
+
+
+// ===== תיקוני תצוגת ספר: כותרות קבוצה, שברים, כלים ודקדוק =====
+function stripGroupMarker(line: string): string | null {
+  const m = line.trim().match(/^#{1,6}\s*(.+)$/);
+  return m ? m[1].trim() : null;
+}
+
+// כותרת קבוצה אמיתית היא קצרה (עד ~6 מילים / 40 תווים) או מסתיימת בנקודתיים;
+// משפט תיאור ארוך אינו כותרת ויוצג כשורת טקסט רגילה.
+function isShortGroupHeading(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  if (/[:：]\s*$/.test(clean)) return true;
+  return clean.length <= 40 && clean.split(/\s+/).filter(Boolean).length <= 6;
+}
+
+const FRACTION_GLYPHS: Record<string, string> = {
+  '25': '¼',
+  '33': '⅓',
+  '333': '⅓',
+  '5': '½',
+  '50': '½',
+  '67': '⅔',
+  '666': '⅔',
+  '667': '⅔',
+  '75': '¾',
+};
+const SLASH_FRACTIONS: Record<string, string> = {
+  '1/4': '¼',
+  '1/3': '⅓',
+  '1/2': '½',
+  '2/3': '⅔',
+  '3/4': '¾',
+};
+
+// המרת כמויות עשרוניות לגליפי שבר קריאים (0.5 ← ½, 1.5 ← 1½),
+// בלי לגעת באחוזים, טמפרטורה, זמנים או מספרים ארוכים יותר.
+function formatFractions(text: string): string {
+  if (!text) return text;
+  let out = text.replace(
+    /(^|[^\d.,/])(\d+)\s+(\d+)\s*\/\s*(\d+)(?![\d/])/g,
+    (m, prefix: string, whole: string, num: string, den: string) => {
+      const g = SLASH_FRACTIONS[num + '/' + den];
+      return g ? prefix + whole + g : m;
+    }
+  );
+  out = out.replace(
+    /(^|[^\d.,/])(\d+)\s*\/\s*(\d+)(?![\d/])(?!\s*(?:%|אחוז))/g,
+    (m, prefix: string, num: string, den: string) => {
+      const g = SLASH_FRACTIONS[num + '/' + den];
+      return g ? prefix + g : m;
+    }
+  );
+  out = out.replace(
+    /(^|[^\d.,/])(\d+)[.,](25|333|33|50|5|667|666|67|75)(?!\d)(?![.,]\d)(?!\s*(?:%|אחוז|מעלות|°|דקות|דקה|שעות|שעה|שניות|שנייה|ימים|יום))/g,
+    (_m, prefix: string, whole: string, frac: string) => {
+      const g = FRACTION_GLYPHS[frac];
+      const w = parseInt(whole, 10);
+      return prefix + (w > 0 ? String(w) + g : g);
+    }
+  );
+  return out;
+}
+
+const TOOL_PHRASES: Array<{ canonical: string; forms: string[] }> = [
+  { canonical: 'נייר סופג', forms: ['נייר סופג'] },
+  { canonical: 'נייר אפייה', forms: ['נייר אפייה', 'נייר אפיה'] },
+  {
+    canonical: 'תבנית אפייה',
+    forms: ['תבנית אפייה', 'תבנית אפיה', 'תבניות אפייה', 'תבניות אפיה'],
+  },
+  { canonical: 'מעבד מזון', forms: ['מעבד מזון'] },
+  { canonical: 'קערה', forms: ['קערה', 'קערות', 'קערת'] },
+  { canonical: 'מחבת', forms: ['מחבת', 'מחבתות'] },
+  { canonical: 'תבנית', forms: ['תבנית', 'תבניות'] },
+  { canonical: 'מטרפה', forms: ['מטרפה', 'מטרפות', 'מטרפת'] },
+  { canonical: 'סיר', forms: ['סיר', 'סירים'] },
+  { canonical: 'תנור', forms: ['תנור', 'תנורים'] },
+  { canonical: 'קיסם', forms: ['קיסם', 'קיסמים'] },
+  { canonical: 'כף', forms: ['כף'] },
+  { canonical: 'סכין', forms: ['סכין', 'סכינים'] },
+  { canonical: 'קרש', forms: ['קרש', 'קרשים'] },
+  { canonical: 'מסננת', forms: ['מסננת', 'מסננות'] },
+  { canonical: 'מיקסר', forms: ['מיקסר', 'מיקסרים'] },
+  { canonical: 'רשת', forms: ['רשת', 'רשתות'] },
+];
+
+function cleanToolWord(w: string): string {
+  return w.replace(/^[^\u0590-\u05FFa-zA-Z]+|[^\u0590-\u05FFa-zA-Z]+$/g, '');
+}
+
+function wordMatchesTool(word: string, formWord: string): boolean {
+  if (word === formWord) return true;
+  // קידומות עבריות נפוצות: בקערה, למחבת, התבנית, ובסיר...
+  for (const p of ['וה', 'וב', 'ול', 'ב', 'ל', 'ה', 'ו', 'ש']) {
+    if (word.startsWith(p) && word.slice(p.length) === formWord) return true;
+  }
+  return false;
+}
+
+// חילוץ כלים רק ממה שהופיע במפורש בשלבים, לפי סדר ההופעה.
+function extractEquipmentFromSteps(stepsText: string): string[] {
+  const tokens = stepsText.split(/\s+/).map(cleanToolWord).filter(Boolean);
+  const used = tokens.map(() => false);
+  const found: Array<{ name: string; at: number }> = [];
+  for (const tool of TOOL_PHRASES) {
+    for (const form of tool.forms) {
+      const fw = form.split(' ');
+      for (let i = 0; i + fw.length <= tokens.length; i++) {
+        if (used[i]) continue;
+        if (!fw.every((w, j) => wordMatchesTool(tokens[i + j], w))) continue;
+        if (tool.canonical === 'כף') {
+          // "כף שמן" היא כמות, לא כלי; כלי רק בהקשר מפורש (בכף / עם כף / כף עץ...)
+          const prev = tokens[i - 1] || '';
+          const next = tokens[i + 1] || '';
+          const ok =
+            tokens[i] === 'בכף' ||
+            prev === 'עם' ||
+            ['עץ', 'סיליקון', 'ערבוב', 'הגשה', 'מחוררת'].indexOf(next) >= 0;
+          if (!ok) continue;
+        }
+        if (!found.some((f) => f.name === tool.canonical)) {
+          found.push({ name: tool.canonical, at: i });
+        }
+        for (let j = 0; j < fw.length; j++) used[i + j] = true;
+        break;
+      }
+    }
+  }
+  return found
+    .sort((a, b) => a.at - b.at)
+    .map((f) => f.name)
+    .slice(0, 12);
+}
+
+// כלים מהנתונים אם קיימים (equipment), אחרת מסעיף "כלים:" בשלבים, אחרת חילוץ מהשלבים.
+function recipeEquipment(rec: SavedRecipeItem, fallbackSteps: string[]): string[] {
+  const raw: unknown = (rec as SavedRecipeItem & { equipment?: unknown }).equipment;
+  let list: string[] = [];
+  if (Array.isArray(raw)) {
+    list = raw
+      .map((x) => String(x).trim().replace(/^[•\-*]\s*/, ''))
+      .filter(Boolean);
+  } else if (typeof raw === 'string') {
+    list = raw
+      .split(/\n|,/)
+      .map((x) => x.trim().replace(/^[•\-*]\s*/, ''))
+      .filter(Boolean);
+  }
+  if (list.length === 0 && rec.rawSteps) {
+    const lines = rec.rawSteps.split('\n').map((s) => s.trim());
+    const start = lines.findIndex((l) => /^(?:כלים|ציוד|כלים וציוד)\s*:?$/.test(l));
+    if (start >= 0) {
+      for (const l of lines.slice(start + 1)) {
+        if (!l) {
+          if (list.length > 0) break;
+          continue;
+        }
+        if (/^(?:אופן ההכנה|הערות|מצרכים|חומרים)\s*:?$/.test(l)) break;
+        list.push(l.replace(/^[•\-*]\s*/, ''));
+        if (list.length >= 12) break;
+      }
+    }
+  }
+  const dedup = Array.from(new Set(list)).slice(0, 12);
+  if (dedup.length > 0) return dedup;
+  return extractEquipmentFromSteps(rec.rawSteps || fallbackSteps.join('\n'));
+}
+
+// אם סעיף הכלים תקוע בתוך השלבים, לא להציג אותו גם כשלב ממוספר.
+function removeEquipmentSection(steps: string[], equipment: string[]): string[] {
+  const idx = steps.findIndex((l) => /^(?:כלים|ציוד|כלים וציוד)\s*:?$/.test(l.trim()));
+  if (idx < 0) return steps;
+  const equipSet = new Set(equipment.map((e) => e.trim()));
+  const out = steps.slice(0, idx);
+  let i = idx + 1;
+  while (i < steps.length && equipSet.has(steps[i].trim().replace(/^[•\-*]\s*/, ''))) i++;
+  return out.concat(steps.slice(i));
+}
+
+function recipesCountLabel(n: number): string {
+  return n === 1 ? 'מתכון אחד' : n + ' מתכונים';
+}
+
+function servingsLabel(n: number): string {
+  return n === 1 ? 'מנה אחת' : n + ' מנות';
+}
+
+// גליף שבר בגופן גדול וברור, שלא ייראה כמו %.
+function FractionText({ text }: { text: string }) {
+  const parts = text.split(/([½¾¼⅓⅔])/g);
+  return (
+    <>
+      {parts.map((p, i) =>
+        /[½¾¼⅓⅔]/.test(p) ? (
+          <span
+            key={i}
+            className="inline-block text-[1.35em] leading-none font-bold align-[-0.1em]"
+          >
+            {p}
+          </span>
+        ) : (
+          <React.Fragment key={i}>{p}</React.Fragment>
+        )
+      )}
+    </>
+  );
+}
+
+// ===== מניעת כפילות בתצוגת הספר בלבד (הנתונים עצמם לא נמחקים) =====
+function normalizeForCompare(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[\u0591-\u05c7]/g, '')
+    .replace(/[^\u0590-\u05ffa-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function recipeContentLineSet(rec: SavedRecipeItem): Set<string> {
+  const set = new Set<string>();
+  const lines = (rec.rawIngredients || '')
+    .split('\n')
+    .concat((rec.rawSteps || '').split('\n'));
+  for (const l of lines) {
+    const clean = normalizeForCompare(
+      l
+        .replace(/^#{1,6}\s*/, '')
+        .replace(/\d+(?:[.,]\d+)?/g, ' ')
+        .replace(/[½¾¼⅓⅔]/g, ' ')
+    );
+    if (clean) set.add(clean);
+  }
+  return set;
+}
+
+function isSameRecipeForBook(a: SavedRecipeItem, b: SavedRecipeItem): boolean {
+  if (a.id && a.id === b.id) return true;
+  const ta = normalizeForCompare(a.title || '');
+  const tb = normalizeForCompare(b.title || '');
+  if (!ta || ta !== tb) return false;
+  const sa = recipeContentLineSet(a);
+  const sb = recipeContentLineSet(b);
+  if (sa.size === 0 && sb.size === 0) return true;
+  const minSize = Math.min(sa.size, sb.size);
+  if (minSize < 3) return false;
+  let inter = 0;
+  sa.forEach((x) => {
+    if (sb.has(x)) inter++;
+  });
+  return inter / minSize >= 0.85 && inter / Math.max(sa.size, sb.size) >= 0.6;
+}
+
+function dedupeRecipesForBook(items: SavedRecipeItem[]): SavedRecipeItem[] {
+  const dessertPenalty = (r: SavedRecipeItem) =>
+    /קינוח|עוגות|עוגיות|מתוק/.test((r.category || '') + ' ' + (r.subCategory || ''))
+      ? 1
+      : 0;
+  const kept: SavedRecipeItem[] = [];
+  for (const rec of items) {
+    const idx = kept.findIndex((k) => isSameRecipeForBook(k, rec));
+    if (idx === -1) {
+      kept.push(rec);
+    } else if (dessertPenalty(rec) < dessertPenalty(kept[idx])) {
+      // מעדיפים את העותק שאינו בקינוחים/עוגות
+      kept[idx] = rec;
+    }
+  }
+  return kept;
 }
 
 export default function RecipeBookVault({
@@ -205,7 +476,9 @@ export default function RecipeBookVault({
         }
       }
       showBulkToast(
-        'כל ' + selectedCount + ' המתכונים המסומנים סומנו בכוכב ⭐',
+        selectedCount === 1
+          ? 'המתכון המסומן סומן בכוכב ⭐'
+          : 'כל ' + selectedCount + ' המתכונים המסומנים סומנו בכוכב ⭐',
         'favorite',
         false,
         4500
@@ -301,9 +574,9 @@ export default function RecipeBookVault({
 
     setIsBulkMoveOpen(false);
     showBulkToast(
-      'כל ' +
-        selectedCount +
-        ' המתכונים המסומנים הועברו לקטגוריה (' +
+      (selectedCount === 1
+        ? 'המתכון המסומן הועבר לקטגוריה ('
+        : 'כל ' + selectedCount + ' המתכונים המסומנים הועברו לקטגוריה (') +
         finalCat +
         ' - ' +
         finalSubCat +
@@ -469,13 +742,16 @@ export default function RecipeBookVault({
   };
 
   const recipesForBook = useMemo(() => {
+    let scoped: SavedRecipeItem[];
     if (exportScope === 'favorites') {
-      return savedRecipes.filter((r) => r.favorite);
+      scoped = savedRecipes.filter((r) => r.favorite);
+    } else if (exportScope === 'selected') {
+      scoped = savedRecipes.filter((r) => !!selectedIds[r.id]);
+    } else {
+      scoped = savedRecipes;
     }
-    if (exportScope === 'selected') {
-      return savedRecipes.filter((r) => !!selectedIds[r.id]);
-    }
-    return savedRecipes;
+    // אותו מתכון לא יופיע פעמיים בספר/בתוכן העניינים; הנתונים עצמם לא נמחקים
+    return dedupeRecipesForBook(scoped);
   }, [savedRecipes, exportScope, selectedIds]);
 
   const { sheets, toc } = useMemo(
@@ -522,8 +798,27 @@ export default function RecipeBookVault({
               blk.pageNumber +
               ']'
           );
-          (blk.ingredients || []).forEach((ing) => lines.push('        * ' + ing));
-          (blk.steps || []).forEach((st, i) => lines.push('        ' + (i + 1) + '. ' + st));
+          const plainEquipment = blk.isContinuation
+            ? []
+            : recipeEquipment(blk.recipe, blk.steps || []);
+          if (plainEquipment.length > 0) {
+            lines.push('        כלים: ' + plainEquipment.join(' • '));
+          }
+          (blk.ingredients || []).forEach((ing) => {
+            const head = stripGroupMarker(ing);
+            if (head !== null) lines.push('        ' + formatFractions(head));
+            else lines.push('        * ' + formatFractions(ing));
+          });
+          let plainStepNo = 0;
+          removeEquipmentSection(blk.steps || [], plainEquipment).forEach((st) => {
+            const head = stripGroupMarker(st);
+            if (head !== null) {
+              lines.push('        ' + head);
+            } else {
+              plainStepNo += 1;
+              lines.push('        ' + plainStepNo + '. ' + formatFractions(st));
+            }
+          });
         }
       }
     }
@@ -565,7 +860,10 @@ export default function RecipeBookVault({
             <h2 className="font-black text-base sm:text-lg flex flex-wrap items-center gap-2">
               <span>📚 מתכונים שמורים ({savedRecipes.length})</span>
               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600">
-                ⭐ {savedRecipes.filter((r) => r.favorite).length} מועדפים
+                ⭐{' '}
+                {savedRecipes.filter((r) => r.favorite).length === 1
+                  ? 'מועדף אחד'
+                  : savedRecipes.filter((r) => r.favorite).length + ' מועדפים'}
               </span>
             </h2>
             <p className={mutedClass + ' text-xs mt-1'}>
@@ -702,8 +1000,14 @@ export default function RecipeBookVault({
               <h3 className="text-lg font-black">האם אתה בטוח?</h3>
               <p className={mutedClass + ' text-sm'}>
                 {bulkConfirmAction === 'delete'
-                  ? 'פעולה זו תמחק ' + selectedCount + ' מתכונים מסומנים מספר המתכונים.'
-                  : 'פעולה זו תהפוך את כל ' + selectedCount + ' המתכונים המסומנים למועדפים (כוכב ⭐).'}
+                  ? selectedCount === 1
+                    ? 'פעולה זו תמחק מתכון מסומן אחד מספר המתכונים.'
+                    : 'פעולה זו תמחק ' + selectedCount + ' מתכונים מסומנים מספר המתכונים.'
+                  : selectedCount === 1
+                    ? 'פעולה זו תהפוך את המתכון המסומן למועדף (כוכב ⭐).'
+                    : 'פעולה זו תהפוך את כל ' +
+                      selectedCount +
+                      ' המתכונים המסומנים למועדפים (כוכב ⭐).'}
               </p>
 
               <div className="flex items-center justify-end gap-2.5 pt-2">
@@ -868,7 +1172,11 @@ export default function RecipeBookVault({
             >
               <div>
                 <h3 className="text-lg font-black">
-                  📁 העברת {selectedCount} מתכונים מסומנים לקטגוריה
+                  📁 העברת{' '}
+                  {selectedCount === 1
+                    ? 'מתכון מסומן אחד'
+                    : selectedCount + ' מתכונים מסומנים'}{' '}
+                  לקטגוריה
                 </h3>
                 <p className={mutedClass + ' text-xs mt-1'}>
                   בחר קטגוריה ותת-קטגוריה קיימות או הקלד שמות חדשים
@@ -1107,7 +1415,7 @@ export default function RecipeBookVault({
                                       {rec.subCategory}
                                     </span>
                                     <span className={mutedClass + ' text-[11px] font-semibold'}>
-                                      • {rec.targetServings} מנות
+                                      • {servingsLabel(rec.targetServings)}
                                     </span>
                                     {rec.favorite && showStarredCategory && (
                                       <button
@@ -1352,7 +1660,7 @@ export default function RecipeBookVault({
                                     {rec.subCategory}
                                   </span>
                                   <span className={mutedClass + ' text-[11px] font-semibold'}>
-                                    • {rec.targetServings} מנות
+                                    • {servingsLabel(rec.targetServings)}
                                   </span>
                                   {rec.favorite && showStarredCategory && (
                                     <button
@@ -1469,7 +1777,7 @@ export default function RecipeBookVault({
           {/* ===== דף ראשי / כריכה (תמונה 2) ===== */}
           <div
             style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
-            className={BOOK_FRAME + ' rounded-[28px] px-6 py-10 sm:px-12 sm:py-14 min-h-[560px] sm:min-h-[720px] flex flex-col'}
+            className={BOOK_FRAME + ' rounded-[28px] px-6 pt-10 pb-24 sm:px-12 sm:pt-14 sm:pb-28 min-h-[560px] sm:min-h-[720px] flex flex-col'}
           >
             <CornerOrnament className="absolute top-3 right-3 w-24 sm:w-36 opacity-90" />
             <CornerOrnament className="absolute top-3 left-3 w-24 sm:w-36 opacity-90" style={{ transform: 'scaleX(-1)' }} />
@@ -1484,19 +1792,19 @@ export default function RecipeBookVault({
                 </h2>
                 <DotSeparator />
                 <p className="text-xs sm:text-sm text-[#14532d]/75">
-                  {recipesForBook.length} מתכונים • תאריך הפקה: {generatedDateLabel} • מידות:{' '}
+                  {recipesCountLabel(recipesForBook.length)} • תאריך הפקה: {generatedDateLabel} • מידות:{' '}
                   {measureSystem === 'us' ? 'אמריקאיות (cup / tbsp / oz)' : 'מטריות / ישראליות'}
                 </p>
               </div>
             </div>
-            <div className="text-center text-[11px] text-[#14532d]/60">עמוד 1</div>
+            <div className="relative z-10 text-center text-[11px] text-[#14532d]/60 pb-1">עמוד 1</div>
           </div>
 
           {/* ===== תוכן עניינים ===== */}
           {toc.length > 0 && (
             <div
               style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
-              className={BOOK_FRAME + ' rounded-[28px] px-6 py-8 sm:px-12 sm:py-10'}
+              className={BOOK_FRAME + ' rounded-[28px] px-6 pt-8 pb-20 sm:px-12 sm:pt-10 sm:pb-24'}
             >
               <CornerOrnament className="absolute top-3 right-3 w-20 sm:w-28 opacity-80" />
               <CornerOrnament className="absolute bottom-3 left-3 w-20 sm:w-28 opacity-80" style={{ transform: 'scale(-1,-1)' }} />
@@ -1610,7 +1918,7 @@ export default function RecipeBookVault({
                       key={sheet.pageNumber}
                       id={banner.domId}
                       style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
-                      className={BOOK_FRAME + ' rounded-[28px] px-6 py-12 sm:px-12 min-h-[480px] sm:min-h-[640px] flex flex-col'}
+                      className={BOOK_FRAME + ' rounded-[28px] px-6 pt-12 pb-24 sm:px-12 sm:pb-28 min-h-[480px] sm:min-h-[640px] flex flex-col'}
                     >
                       <CornerOrnament className="absolute top-3 right-3 w-24 sm:w-32 opacity-90" />
                       <CornerOrnament className="absolute top-3 left-3 w-24 sm:w-32 opacity-90" style={{ transform: 'scaleX(-1)' }} />
@@ -1628,9 +1936,9 @@ export default function RecipeBookVault({
                           <h3 className="text-3xl sm:text-5xl font-black text-[#14532d]">{banner.title}</h3>
                         </div>
                         <DotSeparator />
-                        <p className="text-sm text-[#14532d]/75">{banner.recipeCount || 0} מתכונים בחלק זה</p>
+                        <p className="text-sm text-[#14532d]/75">{recipesCountLabel(banner.recipeCount || 0)} בחלק זה</p>
                       </div>
-                      <div className="flex justify-between text-[11px] text-[#14532d]/60">
+                      <div className="relative z-10 flex justify-between gap-3 text-[11px] text-[#14532d]/60 px-1 pb-1">
                         <span>{bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}</span>
                         <span className="font-bold">עמוד {sheet.pageNumber}</span>
                       </div>
@@ -1646,12 +1954,24 @@ export default function RecipeBookVault({
                       const factor =
                         rec.originalServings > 0 ? rec.targetServings / rec.originalServings : 1;
                       const ings = (blk.ingredients || []).map((l) =>
-                        l.startsWith('###')
+                        stripGroupMarker(l) !== null
                           ? l
-                          : parseAndScaleLine(l, factor, rec.dietMode, rec.convertToGrams, measureSystem)
-                              .displayText
+                          : formatFractions(
+                              parseAndScaleLine(
+                                l,
+                                factor,
+                                rec.dietMode,
+                                rec.convertToGrams,
+                                measureSystem
+                              ).displayText
+                            )
                       );
-                      const { steps, notes } = splitNotes(blk.steps || []);
+                      const equipment = blk.isContinuation
+                        ? []
+                        : recipeEquipment(rec, blk.steps || []);
+                      const { steps, notes } = splitNotes(
+                        removeEquipmentSection(blk.steps || [], equipment)
+                      );
                       const tags = recipeTags(rec);
                       while (tags.length < 3) tags.push('');
 
@@ -1660,7 +1980,7 @@ export default function RecipeBookVault({
                           key={blk.domId + '-' + bIdx}
                           id={blk.domId}
                           style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
-                          className={BOOK_FRAME + ' rounded-[28px] px-5 py-7 sm:px-10 sm:py-9'}
+                          className={BOOK_FRAME + ' rounded-[28px] px-6 pt-8 pb-11 sm:px-12 sm:pt-9 sm:pb-12'}
                         >
                           <CornerOrnament className="absolute top-2 right-2 w-16 sm:w-20 opacity-70 pointer-events-none" />
                           <CornerOrnament className="absolute top-2 left-2 w-16 sm:w-20 opacity-70 pointer-events-none" style={{ transform: 'scaleX(-1)' }} />
@@ -1688,6 +2008,16 @@ export default function RecipeBookVault({
                             ))}
                           </div>
 
+                          {/* כלים */}
+                          {equipment.length > 0 && (
+                            <div className="mt-3 border border-[#2a9d8f]/70 shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#7fc8bc] px-4 py-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                              <span className="font-black text-sm text-[#14532d]">כלים</span>
+                              <span className="text-[13px] sm:text-sm leading-relaxed text-[#173d2a]/85">
+                                {equipment.join(' • ')}
+                              </span>
+                            </div>
+                          )}
+
                           {/* גוף: מימין שלבים, משמאל חומרים */}
                           <div className="mt-5 flex flex-col md:grid md:grid-cols-[1.55fr_1fr] md:gap-0">
                             <div className="order-2 md:order-1 md:pl-6">
@@ -1695,15 +2025,37 @@ export default function RecipeBookVault({
                               {steps.length === 0 ? (
                                 <div className="border-b border-[#14532d]/25 py-2 text-sm text-[#14532d]/50">—</div>
                               ) : (
-                                steps.map((st, i) => (
-                                  <React.Fragment key={i}>
-                                    {i > 0 && i % 4 === 0 && <DotSeparator />}
-                                    <div className="flex gap-2 border-b border-[#14532d]/25 py-2 text-[14px] sm:text-[15px] leading-relaxed">
-                                      <span className="font-black text-[#b3546e] shrink-0">{i + 1}.</span>
-                                      <span>{st}</span>
-                                    </div>
-                                  </React.Fragment>
-                                ))
+                                (() => {
+                                  let stepNo = 0;
+                                  return steps.map((st, i) => {
+                                    const head = stripGroupMarker(st);
+                                    if (head !== null) {
+                                      return (
+                                        <React.Fragment key={i}>
+                                          {i > 0 && <DotSeparator />}
+                                          <div className="pt-3 pb-1 font-black text-sm text-[#b3546e]">
+                                            {head.replace(/[:：]\s*$/, '')}
+                                          </div>
+                                        </React.Fragment>
+                                      );
+                                    }
+                                    stepNo += 1;
+                                    const n = stepNo;
+                                    return (
+                                      <div
+                                        key={i}
+                                        className="flex gap-2 border-b border-[#14532d]/25 py-2 text-[14px] sm:text-[15px] leading-relaxed"
+                                      >
+                                        <span className="font-black text-[#b3546e] shrink-0">
+                                          {n}.
+                                        </span>
+                                        <span>
+                                          <FractionText text={formatFractions(st)} />
+                                        </span>
+                                      </div>
+                                    );
+                                  });
+                                })()
                               )}
                             </div>
 
@@ -1712,15 +2064,30 @@ export default function RecipeBookVault({
                               {ings.length === 0 ? (
                                 <div className="border-b border-[#14532d]/25 py-2 text-sm text-[#14532d]/50">—</div>
                               ) : (
-                                ings.map((line, i) =>
-                                  line.startsWith('###') ? (
-                                    <div
-                                      key={i}
-                                      className="pt-3 pb-1 font-black text-sm text-[#b3546e]"
-                                    >
-                                      {line.replace(/^###\s*/, '')}
-                                    </div>
-                                  ) : (
+                                ings.map((line, i) => {
+                                  const head = stripGroupMarker(line);
+                                  if (head !== null && isShortGroupHeading(head)) {
+                                    return (
+                                      <div
+                                        key={i}
+                                        className="pt-3 pb-1 font-black text-sm text-[#b3546e]"
+                                      >
+                                        {head.replace(/[:：]\s*$/, '')}
+                                      </div>
+                                    );
+                                  }
+                                  if (head !== null) {
+                                    // משפט תיאור ארוך: שורת טקסט רגילה, בלי כותרת ורודה ובלי עיגול
+                                    return (
+                                      <div
+                                        key={i}
+                                        className="border-b border-[#14532d]/25 py-2 text-[14px] sm:text-[15px] leading-relaxed text-[#173d2a]/80"
+                                      >
+                                        <FractionText text={formatFractions(head)} />
+                                      </div>
+                                    );
+                                  }
+                                  return (
                                     <div
                                       key={i}
                                       className="flex items-baseline gap-2 border-b border-[#14532d]/25 py-2 text-[14px] sm:text-[15px] leading-relaxed"
@@ -1734,10 +2101,12 @@ export default function RecipeBookVault({
                                             : 'border-[#e8a2b4]')
                                         }
                                       />
-                                      <span>{line}</span>
+                                      <span>
+                                        <FractionText text={line} />
+                                      </span>
                                     </div>
-                                  )
-                                )
+                                  );
+                                })
                               )}
                             </div>
                           </div>
@@ -1745,14 +2114,16 @@ export default function RecipeBookVault({
                           {/* הערות */}
                           <div className="relative mt-6 border border-[#14532d] px-4 py-3 sm:px-6">
                             <LeafSprig className="absolute bottom-1 left-2 w-9 opacity-80 pointer-events-none" flip />
-                            <h5 className="font-black text-sm text-[#14532d]">הערות</h5>
+                            {notes.length > 0 && (
+                              <h5 className="font-black text-sm text-[#14532d]">הערות</h5>
+                            )}
                             {notes.length > 0 ? (
                               notes.map((n, i) => (
                                 <div
                                   key={i}
                                   className="border-b border-dashed border-[#14532d]/35 py-1.5 text-[14px] leading-relaxed"
                                 >
-                                  {n}
+                                  <FractionText text={formatFractions(n)} />
                                 </div>
                               ))
                             ) : (
@@ -1764,7 +2135,7 @@ export default function RecipeBookVault({
                             )}
                           </div>
 
-                          <div className="flex justify-between text-[11px] text-[#14532d]/60 mt-4">
+                          <div className="relative z-10 flex justify-between gap-3 text-[11px] text-[#14532d]/60 mt-6 px-1">
                             <span>{bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}</span>
                             <span className="font-bold">עמוד {blk.pageNumber}</span>
                           </div>

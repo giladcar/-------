@@ -19,6 +19,11 @@ const FRACTION_MAP: Array<{ value: number; symbol: string }> = [
 
 export function formatReadableFraction(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0';
+  // מספרים גדולים/מדויקים נשארים עשרוניים עם מפרידי אלפים
+  if (value >= 1000) {
+    const rounded = Number(value.toFixed(3));
+    return rounded.toLocaleString('en-US', { maximumFractionDigits: 3 });
+  }
 
   const whole = Math.floor(value + 1e-6);
   const remainder = value - whole;
@@ -49,8 +54,8 @@ export function formatReadableFraction(value: number): string {
 }
 
 function pluralizeHebrewUnit(amount: number, singular: string, plural: string): string {
-  if (Math.abs(amount - 1) < 0.02) return singular;
-  return plural;
+  // עד 1 יחיד (½ כוס, 1 כף), מעל 1 ריבוי (1½ כוסות, 2 כפות)
+  return amount > 1.001 ? plural : singular;
 }
 
 function isCleanCulinaryNumber(val: number): boolean {
@@ -115,6 +120,10 @@ export function normalizeIngredientQuantity(rawAmount: number, rawUnit: string):
     } else {
       unit = 'מ"ל';
     }
+  }
+
+  if (['קמצוץ', 'קמצוצים', 'pinch', 'pinches'].includes(lowerUnit)) {
+    unit = 'קמצוץ';
   }
 
   const formattedAmount = formatReadableFraction(amount);

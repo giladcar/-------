@@ -16,6 +16,181 @@ interface ConfirmDialogState {
 
 const normalizeUrlInput = (u: string) => { const t = u.trim(); return t && !/^https?:\/\//i.test(t) && /^[a-z0-9.-]+\.[a-z]{2,}/i.test(t) ? 'https://' + t : t; };
 
+// --- עזרים מקומיים לתיקוני תצוגה/ייבוא (page בלבד) ---
+
+// ניקוי שורת כותרת: "אופן ההכנה: ###" / "###" לבד נמחקות, "###Base:" -> "### Base"
+function cleanRecipeLine(line: string): string {
+  let t = String(line || '').trim();
+  if (!t) return '';
+  if (/^#{1,6}\s*:?\s*$/.test(t)) return '';
+  if (/^(?:אופן ההכנה|אופן הכנה|הוראות הכנה|הוראות|instructions?|directions?|method|steps?)\s*:\s*#{1,6}\s*:?\s*$/i.test(t)) return '';
+  const heading = t.match(/^#{1,6}\s*(.+?)\s*:?\s*$/);
+  if (heading && /^#{1,6}/.test(t)) {
+    const title = heading[1].trim();
+    if (!title || /^(?:אופן ההכנה|instructions?|directions?|method)$/i.test(title)) return '';
+    return '### ' + title;
+  }
+  // כותרת שהודבקה לתחילת שורה: "אופן ההכנה: ### Base" -> "### Base"
+  t = t.replace(/^(?:אופן ההכנה|אופן הכנה|הוראות הכנה|instructions?|directions?|method)\s*:\s*(#{1,6}\s*)/i, '$1');
+  if (/^#{1,6}/.test(t)) return cleanRecipeLine(t);
+  return t;
+}
+
+function cleanRecipeLines(lines: string[] | undefined): string[] {
+  const out: string[] = [];
+  for (const raw of lines || []) {
+    for (const part of String(raw || '').split(/\r?\n/)) {
+      const c = cleanRecipeLine(part);
+      if (c) out.push(c);
+    }
+  }
+  return out;
+}
+
+// כלים: בלי כפילויות (גם בהבדלי רישיות/פיסוק), בלי כותרות קבוצה
+function dedupeEquipment(list: string[] | undefined): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of cleanRecipeLines(list)) {
+    const eq = raw.replace(/^[•*\-–—]\s*/, '').replace(/^###\s+/, '').trim();
+    if (!eq || /^(?:לציפוי|להגשה|למילוי|לבצק|לרוטב|למלית|לקישוט|לקרם|כלים|ציוד|equipment|tools)\s*:?$/i.test(eq)) continue;
+    const key = eq.toLowerCase().replace(/[\s.,:;()\-–—]+/g, ' ').trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(eq);
+  }
+  return out;
+}
+
+// הכלים המפורשים כפי שהם כתובים בעורך (מקטע "כלים:"/"Equipment:").
+// כשיש מקטע מפורש — הוא הקובע, ולא ממזגים כלים שהמנתח הסיק מהטקסט
+// (כך לא מתמזגים כלים בעברית לתוך מתכון אנגלי ולהפך).
+function explicitEquipmentFromText(text: string): string[] {
+  const lines = text.split(/\r?\n/);
+  const out: string[] = [];
+  let inSection = false;
+  for (const raw of lines) {
+    const t = raw.trim().replace(/^[•*–—]\s*/, '').replace(/^-\s+/, '').trim();
+    if (/^(?:כלים|ציוד|כלים וציוד|equipment|tools)\s*:?\s*$/i.test(t)) { inSection = true; continue; }
+    if (inSection) {
+      if (/^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|אופן ההכנה|אופן הכנה|הכנה|שלבי ההכנה|הוראות הכנה|הערות|טיפים|ingredients?|instructions?|directions?|steps?|method|notes?|tips?)\s*:?\s*$/i.test(t) || /^#{1,6}\s/.test(t)) {
+        inSection = false;
+        continue;
+      }
+      if (t) out.push(t);
+    }
+  }
+  return dedupeEquipment(out);
+}
+
+// מנות מתוך טקסט מודבק/מיובא ("4 מנות", "Serves 4", "Yield: 12 servings")
+function parseServingsFromText(text: string): number | undefined {
+  const t = String(text || '');
+  const patterns = [
+    /(?:^|\n)\s*(?:מנות|מספר מנות|כמות מנות|servings?|serves|yield|portions?)\s*[:\-–]?\s*(\d+(?:[.,]\d+)?)/i,
+    /(\d+(?:[.,]\d+)?)\s*(?:מנות|מנה|סועדים|servings?|portions?)(?![א-תA-Za-z])/i,
+    /(?:מתאים|מספיק)\s+ל[- ]?(\d+(?:[.,]\d+)?)/i,
+    /serves\s+(\d+(?:[.,]\d+)?)/i,
+  ];
+  for (const re of patterns) {
+    const m = t.match(re);
+    if (m) {
+      const n = Number(m[1].replace(',', '.'));
+      if (Number.isFinite(n) && n > 0 && n <= 1000) return Math.round(n);
+    }
+  }
+  return undefined;
+}
+
+// שברים קריאים: 0.5 -> ½, 1.5 -> 1½, 1/2 -> ½ (לא נוגע באחוזים/טמפרטורה שלמה)
+const FRACTION_GLYPHS: Array<[number, string]> = [
+  [0.125, '⅛'], [0.25, '¼'], [1 / 3, '⅓'], [0.375, '⅜'], [0.5, '½'],
+  [0.625, '⅝'], [2 / 3, '⅔'], [0.75, '¾'], [0.875, '⅞'],
+];
+function fractionGlyphFor(frac: number): string | null {
+  for (const [val, glyph] of FRACTION_GLYPHS) {
+    if (Math.abs(frac - val) < 0.02) return glyph;
+  }
+  return null;
+}
+function toFractionGlyphs(text: string): string {
+  let out = String(text || '');
+  // שבר כתוב: "1 1/2" / "1/2"
+  out = out.replace(/(\d+)\s+(\d+)\s*\/\s*(\d+)(?!\s*%)/g, (m, w, n, d) => {
+    const g = fractionGlyphFor(Number(n) / Number(d));
+    return g ? w + g : m;
+  });
+  out = out.replace(/(?<![\d.,])(\d+)\s*\/\s*(\d+)(?!\s*%)/g, (m, n, d) => {
+    const g = fractionGlyphFor(Number(n) / Number(d));
+    return g || m;
+  });
+  // עשרוני: "0.5" / "2.25" (לא כשאחריו %)
+  out = out.replace(/(?<![\d.,])(\d+)[.,](\d{1,3})(?!\d)(?!\s*%)/g, (m, w, f) => {
+    const frac = Number('0.' + f);
+    const g = fractionGlyphFor(frac);
+    if (!g) return m;
+    return Number(w) > 0 ? w + g : g;
+  });
+  return out;
+}
+
+// רינדור טקסט עם גליפי שברים מוגדלים מעט, שלא ייראו כמו %
+function renderWithFractions(text: string): React.ReactNode {
+  const glyphText = toFractionGlyphs(text);
+  const parts = glyphText.split(/([½¼¾⅓⅔⅛⅜⅝⅞])/g);
+  if (parts.length === 1) return glyphText;
+  return parts.map((p, i) =>
+    /^[½¼¾⅓⅔⅛⅜⅝⅞]$/.test(p) ? (
+      <span key={i} className="text-[1.18em] leading-none font-extrabold align-[-0.08em]">{p}</span>
+    ) : (
+      <React.Fragment key={i}>{p}</React.Fragment>
+    )
+  );
+}
+
+function isEnglishDominant(text: string): boolean {
+  const latin = (text.match(/[A-Za-z]/g) || []).length;
+  const hebrew = (text.match(/[\u0590-\u05FF]/g) || []).length;
+  return latin > 0 && latin >= hebrew;
+}
+
+// דקדוק מספרים: "מצרך אחד" ולא "1 מצרכים"
+function countLabel(n: number, singular: string, plural: string): string {
+  if (n === 1) return singular;
+  return n + ' ' + plural;
+}
+
+// URL כיחידה אחת: מסיר רווחים שנכנסו לתוך רצפי %XX ומציג LTR בלי שבירה באמצע קידוד
+function cleanUrlToken(url: string): string {
+  return url
+    .replace(/\s+(?=%[0-9A-Fa-f]{2})/g, '')
+    .replace(/%([0-9A-Fa-f])\s+([0-9A-Fa-f])/g, '%$1$2')
+    .replace(/[.,;:!?)\]]+$/, '');
+}
+function renderNoteText(note: string): React.ReactNode {
+  const urlRe = /(https?:\/\/[^\s]+(?:\s+(?=%[0-9A-Fa-f]{2})[^\s]+)*)/g;
+  const parts = String(note || '').split(urlRe);
+  if (parts.length === 1) return note;
+  return parts.map((p, i) => {
+    if (/^https?:\/\//i.test(p)) {
+      const url = cleanUrlToken(p);
+      return (
+        <a
+          key={i}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          dir="ltr"
+          className="underline underline-offset-2 [overflow-wrap:anywhere] [word-break:break-all] [unicode-bidi:isolate]"
+        >
+          {url}
+        </a>
+      );
+    }
+    return <React.Fragment key={i}>{p}</React.Fragment>;
+  });
+}
+
 function buildUnifiedRecipeString(params: {
   ingredients: string[];
   equipment?: string[];
@@ -23,17 +198,21 @@ function buildUnifiedRecipeString(params: {
   notes?: string[];
 }): string {
   const parts: string[] = [];
-  if (params.ingredients.length > 0) {
-    parts.push('מצרכים:\n' + params.ingredients.join('\n'));
+  const ingredients = cleanRecipeLines(params.ingredients);
+  const equipment = dedupeEquipment(params.equipment);
+  const steps = cleanRecipeLines(params.steps);
+  const notes = cleanRecipeLines(params.notes);
+  if (ingredients.length > 0) {
+    parts.push('מצרכים:\n' + ingredients.join('\n'));
   }
-  if (params.equipment && params.equipment.length > 0) {
-    parts.push('כלים:\n' + params.equipment.join('\n'));
+  if (equipment.length > 0) {
+    parts.push('כלים:\n' + equipment.join('\n'));
   }
-  if (params.steps.length > 0) {
-    parts.push('אופן ההכנה:\n' + params.steps.join('\n'));
+  if (steps.length > 0) {
+    parts.push('אופן ההכנה:\n' + steps.join('\n'));
   }
-  if (params.notes && params.notes.length > 0) {
-    parts.push('הערות:\n' + params.notes.join('\n'));
+  if (notes.length > 0) {
+    parts.push('הערות:\n' + notes.join('\n'));
   }
   return parts.join('\n\n');
 }
@@ -293,6 +472,12 @@ export default function Home() {
 
   const [groceryRecipes, setGroceryRecipes] = useState<SavedGroceryRecipe[]>([]);
 
+  // מידע ייבוא (מנות/זמן/מקור) שמוצג כתגיות ולא רק בהערות
+  const [importMeta, setImportMeta] = useState<{ timeText?: string; sourceUrl?: string; servingsKnown?: boolean }>({});
+  // מונה הספר במסך הבית: לא מציגים מספר עד שהטעינה והסנכרון הראשון התייצבו (בלי הבהוב 0→1→2)
+  const [bookCountReady, setBookCountReady] = useState(false);
+  const draftLoadedRef = React.useRef(false);
+
   // 1. זיהוי אוטומטי של סוג המכשיר (טלפון / טאבלט / מחשב) והתאמת הפריסה
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -406,6 +591,8 @@ export default function Home() {
       } else {
         setSavedRecipes(loadSavedRecipes());
       }
+      // הסנכרון הראשון הגיע — אפשר להציג את המונה
+      setBookCountReady(true);
     };
 
     const handleBookSyncStatus = (e: Event) => {
@@ -425,9 +612,12 @@ export default function Home() {
         setSavedRecipes((prev) => (fresh.length !== prev.length ? fresh : prev));
       }, ms)
     );
+    // אם לא הגיע אירוע סנכרון, מציגים את המונה אחרי שהטעינות החוזרות הסתיימו
+    const bookReadyTimer = setTimeout(() => setBookCountReady(true), 2600);
 
     return () => {
       reloadTimers.forEach(clearTimeout);
+      clearTimeout(bookReadyTimer);
       window.removeEventListener(BOOK_REMOTE_UPDATED_EVENT, handleRemoteBookUpdated);
       window.removeEventListener(BOOK_SYNC_STATUS_EVENT, handleBookSyncStatus);
       stopLiveBookSync();
@@ -443,6 +633,72 @@ export default function Home() {
         // התעלם
       }
     }
+  };
+
+  // טיוטת עורך: שחזור בטעינה (רענון לא מאבד מתכון לא שמור)
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('smart_recipe_editor_draft_v1');
+      if (raw) {
+        const draft = JSON.parse(raw) as {
+          recipeName?: string;
+          unifiedRecipeText?: string;
+          originalServings?: number;
+          targetServings?: number;
+          scaleFactor?: number;
+          customScale?: string;
+          servingsKnown?: boolean;
+        };
+        if (draft && (draft.unifiedRecipeText?.trim() || draft.recipeName?.trim())) {
+          setRecipeName(draft.recipeName || '');
+          setUnifiedRecipeText(draft.unifiedRecipeText || '');
+          if (draft.originalServings && draft.originalServings > 0) setOriginalServings(draft.originalServings);
+          if (draft.targetServings && draft.targetServings > 0) setTargetServings(draft.targetServings);
+          if (draft.scaleFactor && draft.scaleFactor >= 0.1 && draft.scaleFactor <= 50) {
+            setScaleFactor(draft.scaleFactor);
+            setCustomScale(draft.customScale || String(draft.scaleFactor));
+          }
+          if (draft.servingsKnown) setImportMeta((prev) => ({ ...prev, servingsKnown: true }));
+        }
+      }
+    } catch { /* התעלם */ }
+    draftLoadedRef.current = true;
+  }, []);
+
+  // טיוטת עורך: שמירה עם debounce; נמחקת כשהמתכון נשמר לספר או נוקה.
+  // לא שומרים לספר אוטומטית ולא דורסים מתכון שמור.
+  useEffect(() => {
+    if (!draftLoadedRef.current) return;
+    const timer = setTimeout(() => {
+      try {
+        const isSavedVersion =
+          unifiedRecipeText.trim().length > 0 && currentSignature === lastSavedSignature;
+        if (!unifiedRecipeText.trim() && !recipeName.trim()) {
+          window.localStorage.removeItem('smart_recipe_editor_draft_v1');
+        } else if (isSavedVersion) {
+          window.localStorage.removeItem('smart_recipe_editor_draft_v1');
+        } else {
+          window.localStorage.setItem(
+            'smart_recipe_editor_draft_v1',
+            JSON.stringify({
+              recipeName,
+              unifiedRecipeText,
+              originalServings,
+              targetServings,
+              scaleFactor,
+              customScale,
+              servingsKnown: !!importMeta.servingsKnown,
+              savedAt: Date.now(),
+            })
+          );
+        }
+      } catch { /* התעלם */ }
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [recipeName, unifiedRecipeText, originalServings, targetServings, scaleFactor, customScale, currentSignature, lastSavedSignature, importMeta.servingsKnown]);
+
+  const clearEditorDraft = () => {
+    try { window.localStorage.removeItem('smart_recipe_editor_draft_v1'); } catch { /* התעלם */ }
   };
 
   const askConfirm = (opts: ConfirmDialogState) => {
@@ -591,11 +847,21 @@ export default function Home() {
     notes: string[] = [],
     equipment: string[] = [],
     detectedTitle: string = '',
-    detectedServings?: number
+    detectedServings?: number,
+    meta?: { timeText?: string; sourceUrl?: string }
   ) => {
+    const isOrganize = label === 'ארגון AI' || label === 'סודר עם AI';
+    // כלים מתאפסים למתכון החדש בלבד (בלי מיזוג עם הקודם);
+    // בארגון של אותו מתכון, אם ה-AI לא החזיר כלים — שומרים את המפורשים הנוכחיים
+    const cleanEquipment =
+      dedupeEquipment(equipment).length > 0
+        ? dedupeEquipment(equipment)
+        : isOrganize
+        ? explicitEquipmentFromText(unifiedRecipeText)
+        : [];
     const unified = buildUnifiedRecipeString({
       ingredients,
-      equipment,
+      equipment: cleanEquipment,
       steps,
       notes,
     });
@@ -611,13 +877,26 @@ export default function Home() {
     setScaleFactor(1);
     setCustomScale('1');
     setCustomScaleError('');
-    if (detectedServings && Number.isFinite(detectedServings) && detectedServings > 0) {
-      const serv = Math.min(1000, Math.round(detectedServings));
+    // מנות: מהייבוא, או מהטקסט עצמו ("4 מנות" בהדבקה לא נעלם)
+    const servingsFromText =
+      detectedServings && Number.isFinite(detectedServings) && detectedServings > 0
+        ? detectedServings
+        : parseServingsFromText(
+            [detectedTitle, ...ingredients, ...steps, ...notes].join('\n')
+          );
+    if (servingsFromText) {
+      const serv = Math.min(1000, Math.round(servingsFromText));
       setOriginalServings(serv);
       setTargetServings(serv);
-    } else {
+    } else if (!isOrganize) {
       setTargetServings(originalServings);
     }
+    // מטא מתאפס למתכון החדש (זמן/מקור מהקודם לא נשארים)
+    setImportMeta({
+      timeText: meta?.timeText || undefined,
+      sourceUrl: meta?.sourceUrl || undefined,
+      servingsKnown: !!servingsFromText || (isOrganize ? importMeta.servingsKnown : false),
+    });
 
     const cleanTitle = cleanDetectedRecipeTitle(detectedTitle || '');
     const firstIng = ingredients.find((i) => !i.startsWith('###')) || '';
@@ -625,7 +904,7 @@ export default function Home() {
         !/^(?:-?\d|חצי|רבע|half)\b/i.test(cleanTitle) &&
         !/^(?:\d+(?:[.,]\d+)?\s*)?(?:גרם|כוסות?|כפות?|כפיות?|g|kg|ml|cups?|tbsp|tsp)\s+/i.test(cleanTitle)) {
       setRecipeName(cleanTitle);
-    } else if (label !== 'ארגון AI') {
+    } else if (!isOrganize) {
       // מתכון חדש בלי כותרת מזוהה: לא משאירים שם של מתכון קודם
       setRecipeName('');
     }
@@ -638,16 +917,16 @@ export default function Home() {
     const reparsed = parseRecipeAndNotes(unified);
     const ingCount = reparsed.ingredients.filter((i) => !i.startsWith('###')).length;
     const stepCount = reparsed.steps.filter((st) => !st.startsWith('###')).length;
+    const equipCount = cleanEquipment.length > 0 ? cleanEquipment.length : reparsed.equipment.length;
     setExtractFeedback({
       type: 'success',
       message:
         'חולצו בהצלחה ' +
-        ingCount +
-        ' מצרכים' +
-        (reparsed.equipment.length > 0 ? ', ' + reparsed.equipment.length + ' כלים' : '') +
-        ' ו-' +
-        stepCount +
-        ' שלבי הכנה (' +
+        countLabel(ingCount, 'מצרך אחד', 'מצרכים') +
+        (equipCount > 0 ? ', ' + countLabel(equipCount, 'כלי אחד', 'כלים') : '') +
+        ' ו' +
+        countLabel(stepCount, 'שלב הכנה אחד', 'שלבי הכנה') +
+        ' (' +
         label +
         ').',
     });
@@ -660,17 +939,19 @@ export default function Home() {
     notes: string[] = [],
     equipment: string[] = [],
     detectedTitle: string = '',
-    detectedServings?: number
+    detectedServings?: number,
+    meta?: { timeText?: string; sourceUrl?: string }
   ) => {
-    if (unifiedRecipeText.trim().length > 15 && label !== 'ארגון AI') {
+    const isOrganize = label === 'ארגון AI' || label === 'סודר עם AI';
+    if (unifiedRecipeText.trim().length > 15 && !isOrganize) {
       askConfirm({
         title: 'החלפת מתכון קיים בעורך',
         message: 'קיים כרגע מתכון בעורך. האם להחליף אותו במתכון החדש שחולץ (' + label + ')?',
         confirmLabel: 'כן, החלף מתכון',
-        onConfirm: () => applyExtractedDataNow(ingredients, steps, label, notes, equipment, detectedTitle, detectedServings),
+        onConfirm: () => applyExtractedDataNow(ingredients, steps, label, notes, equipment, detectedTitle, detectedServings, meta),
       });
     } else {
-      applyExtractedDataNow(ingredients, steps, label, notes, equipment, detectedTitle, detectedServings);
+      applyExtractedDataNow(ingredients, steps, label, notes, equipment, detectedTitle, detectedServings, meta);
     }
   };
 
@@ -762,6 +1043,12 @@ export default function Home() {
         (titleStr ? titleStr + '\n' : '') + ingsArr.join('\n') + '\n' + stepsArr.join('\n')
       );
       const methodBadge = methodStr ? ' • ' + methodStr : '';
+      const timeText =
+        (typeof data.totalTimeText === 'string' && data.totalTimeText) ||
+        [data.prepTimeText, data.cookTimeText]
+          .filter((v): v is string => typeof v === 'string' && !!v)
+          .join(' + ') ||
+        undefined;
       applyExtractedData(
         ingsArr.length ? ingsArr : smartFallback.ingredients,
         stepsArr.length ? stepsArr : smartFallback.steps,
@@ -769,7 +1056,11 @@ export default function Home() {
         [...(notesArr.length ? notesArr : smartFallback.notes), ...extraNotes.filter((n) => !(notesArr.length ? notesArr : smartFallback.notes).includes(n))],
         equipArr.length ? equipArr : smartFallback.equipment,
         titleStr || smartFallback.title,
-        detectedServings
+        detectedServings ?? parseServingsFromText(String(data.yieldText || '')),
+        {
+          timeText: timeText || undefined,
+          sourceUrl: typeof data.sourceUrl === 'string' && data.sourceUrl ? data.sourceUrl : cleanUrl,
+        }
       );
     } catch (err: unknown) {
       const errMsg =
@@ -794,10 +1085,11 @@ export default function Home() {
     applyExtractedData(
       result.ingredients,
       result.steps,
-      result.imageCount + ' תמונות',
+      countLabel(result.imageCount, 'תמונה אחת', 'תמונות'),
       result.notes,
       result.equipment || [],
-      result.title || localTitle
+      result.title || localTitle,
+      parseServingsFromText(combinedRaw)
     );
   };
 
@@ -806,10 +1098,11 @@ export default function Home() {
     applyExtractedData(
       parsed.ingredients,
       parsed.steps,
-      imageCount + ' תמונות',
+      countLabel(imageCount, 'תמונה אחת', 'תמונות'),
       parsed.notes,
       parsed.equipment,
-      parsed.title
+      parsed.title,
+      parseServingsFromText(combinedText)
     );
   };
 
@@ -838,7 +1131,8 @@ export default function Home() {
           sourceLabel,
           data.notes?.length ? data.notes : localParsed.notes,
           data.equipment?.length ? data.equipment : localParsed.equipment,
-          data.title || localParsed.title
+          data.title || localParsed.title,
+          parseServingsFromText(sourceText) ?? parseServingsFromText(localParsed.yieldText || '')
         );
       } else {
         applyExtractedData(
@@ -847,7 +1141,8 @@ export default function Home() {
           sourceLabel,
           localParsed.notes,
           localParsed.equipment,
-          localParsed.title
+          localParsed.title,
+          parseServingsFromText(sourceText) ?? parseServingsFromText(localParsed.yieldText || '')
         );
       }
     } catch {
@@ -857,7 +1152,8 @@ export default function Home() {
         sourceLabel,
         localParsed.notes,
         localParsed.equipment,
-        localParsed.title
+        localParsed.title,
+        parseServingsFromText(sourceText) ?? parseServingsFromText(localParsed.yieldText || '')
       );
     } finally {
       setIsStructuringText(false);
@@ -910,8 +1206,36 @@ export default function Home() {
     });
   }, [liveParsed.ingredients, scaleFactor, dietMode, convertToGrams, measureSystem, globalUnit, lineUnits]);
 
-  const equipmentList = liveParsed.equipment;
-  const notesList = liveParsed.notes;
+  // כלים: אם בעורך יש מקטע "כלים:" מפורש — רק הוא מוצג (בלי מיזוג הסקות
+  // מהמנתח שיכולות להוסיף כלים בשפה אחרת / תבנית שלא הופיעה במתכון)
+  const explicitEquipment = useMemo(
+    () => explicitEquipmentFromText(unifiedRecipeText),
+    [unifiedRecipeText]
+  );
+  const equipmentList = explicitEquipment.length > 0 ? explicitEquipment : dedupeEquipment(liveParsed.equipment);
+
+  // הערות מטא (מנות/זמן/מקור) מוצגות כתגיות מעודכנות, לא כהערות מיושנות
+  const metaFromNotes = useMemo(() => {
+    let timeText = importMeta.timeText || '';
+    let sourceUrl = importMeta.sourceUrl || '';
+    for (const n of liveParsed.notes) {
+      const t = n.trim();
+      const timeMatch = t.match(/^(?:זמן כולל|זמן הכנה|זמן בישול\/אפייה|זמן בישול|זמן אפייה|total time|prep time|cook time)\s*:\s*(.+)$/i);
+      if (timeMatch && !timeText) timeText = timeMatch[1].trim();
+      const srcMatch = t.match(/^(?:מקור|source)\s*:\s*(https?:\/\/\S+(?:\s+(?=%[0-9A-Fa-f]{2})\S+)*)/i);
+      if (srcMatch && !sourceUrl) sourceUrl = cleanUrlToken(srcMatch[1]);
+    }
+    return { timeText, sourceUrl };
+  }, [liveParsed.notes, importMeta.timeText, importMeta.sourceUrl]);
+
+  const notesList = liveParsed.notes.filter((n) => {
+    const t = n.trim();
+    // "מנות: X" מיושנת אחרי הכפלה — המנות מוצגות בתגית מעודכנת
+    if (/^(?:מנות|מספר מנות|servings?|yield)\s*[:\-–]?\s*\d/i.test(t)) return false;
+    if (metaFromNotes.timeText && /^(?:זמן כולל|זמן הכנה|זמן בישול\/אפייה|זמן בישול|זמן אפייה|total time|prep time|cook time)\s*:/i.test(t)) return false;
+    if (metaFromNotes.sourceUrl && /^(?:מקור|source)\s*:\s*https?:\/\//i.test(t)) return false;
+    return true;
+  });
   const detectedYieldText = useMemo(() => {
     const rawYield = liveParsed.yieldText || extractRecipeYield(unifiedRecipeText);
     if (!rawYield) return '';
@@ -923,6 +1247,12 @@ export default function Home() {
       return Number.isInteger(scaled) ? String(scaled) : String(scaled);
     });
   }, [liveParsed.yieldText, unifiedRecipeText, scaleFactor]);
+
+  // מנות שכתובות בעורך עצמו ("4 מנות") — לתגית, גם בלי ייבוא
+  const editorServings = useMemo(
+    () => parseServingsFromText(unifiedRecipeText),
+    [unifiedRecipeText]
+  );
 
   // עיבוד שלבי הכנה כולל כותרות משנה (### ...) וטיימרים
   const processedSteps = useMemo(() => {
@@ -1123,7 +1453,9 @@ export default function Home() {
         'סודר עם AI',
         Array.isArray(data.notes) ? data.notes : [],
         Array.isArray(data.equipment) ? data.equipment : [],
-        typeof data.title === 'string' && data.title ? data.title : recipeName
+        typeof data.title === 'string' && data.title ? data.title : recipeName,
+        parseServingsFromText(cleanText),
+        { timeText: importMeta.timeText, sourceUrl: importMeta.sourceUrl }
       );
 
       setAiOrganizeFeedback({
@@ -1149,8 +1481,8 @@ export default function Home() {
           title: 'יציאה ממצב בישול',
           message:
             'יש לך כרגע ' +
-            runningTimers.length +
-            ' טיימרים פעילים שרצים. ביציאה ממצב בישול לוח הטיימרים יוסתר (הספירה תמשיך ברקע). לצאת ממצב בישול?',
+            countLabel(runningTimers.length, 'טיימר פעיל אחד שרץ', 'טיימרים פעילים שרצים') +
+            '. ביציאה ממצב בישול לוח הטיימרים יוסתר (הספירה תמשיך ברקע). לצאת ממצב בישול?',
           confirmLabel: 'כן, צא ממצב בישול',
           onConfirm: () => setCookingMode(false),
         });
@@ -1166,7 +1498,7 @@ export default function Home() {
   // שיתוף והעתקה
   const buildFormattedRecipeText = () => {
     const header = recipeName.trim() ? '🍽️ ' + recipeName.trim() + ' (x' + scaleFactor + ')\n\n' : '';
-    const ings = parsedIngredients.map((i) => '• ' + i.finalDisplayText).join('\n');
+    const ings = parsedIngredients.map((i) => '• ' + toFractionGlyphs(i.finalDisplayText)).join('\n');
     const equip = equipmentList.length > 0 ? '\n\n🧰 כלים וציוד:\n' + equipmentList.map((e) => '• ' + e).join('\n') : '';
     const stepsTxt = processedSteps
       .map((item) => (item.kind === 'heading' ? '\n📌 ' + item.title + ':' : item.stepNumber + '. ' + item.text))
@@ -1204,6 +1536,11 @@ export default function Home() {
         setCheckedEquipment({});
         setLineUnits({});
         setGlobalUnit('original');
+        setImportMeta({});
+        setScaleFactor(1);
+        setCustomScale('1');
+        setCustomScaleError('');
+        clearEditorDraft();
         setExtractFeedback(null);
         setSaveValidationError(null);
         setMissingSaveFields({});
@@ -1300,7 +1637,8 @@ export default function Home() {
     setMissingSaveFields({});
     setSaveValidationError(null);
 
-    const newItem: SavedRecipeItem = {
+    // כלים והערות נשמרים עם המתכון כדי שעמוד הספר יציג אותם
+    const newItem: SavedRecipeItem & { equipment?: string[]; notes?: string[] } = {
       id: 'rec-' + Date.now(),
       title: finalName,
       category: finalCategory,
@@ -1308,6 +1646,8 @@ export default function Home() {
       favorite: meta.favorite,
       rawIngredients: liveParsed.ingredients.join('\n'),
       rawSteps: liveParsed.steps.join('\n'),
+      equipment: equipmentList,
+      notes: liveParsed.notes,
       originalServings,
       targetServings,
       dietMode,
@@ -1323,6 +1663,8 @@ export default function Home() {
       return false;
     }
     setSavedRecipes(nextList);
+    setBookCountReady(true);
+    clearEditorDraft();
     setLastSavedSignature(finalName + '||' + unifiedRecipeText.trim());
     setExtractFeedback({ type: 'success', message: 'המתכון "' + finalName + '" נשמר בהצלחה בספרייה!' });
     triggerVaultToast(
@@ -1359,10 +1701,15 @@ export default function Home() {
     setMainCategory(item.category);
     setSubCategory(item.subCategory);
     setIsFavoriteSave(item.favorite);
+    const itemExtra = item as SavedRecipeItem & { equipment?: string[]; notes?: string[] };
     const loadedUnified = buildUnifiedRecipeString({
       ingredients: item.rawIngredients.split('\n').filter(Boolean),
+      equipment: Array.isArray(itemExtra.equipment) ? itemExtra.equipment : [],
       steps: item.rawSteps.split('\n').filter(Boolean),
+      notes: Array.isArray(itemExtra.notes) ? itemExtra.notes : [],
     });
+    setImportMeta({ servingsKnown: true });
+    clearEditorDraft();
     setUnifiedRecipeText(loadedUnified);
     setLastSavedSignature(item.title.trim() + '||' + loadedUnified.trim());
     setOriginalServings(item.originalServings || 4);
@@ -1606,10 +1953,10 @@ export default function Home() {
               onClick={() => setDarkMode((prev) => !prev)}
               aria-label="החלף ערכת נושא"
               className={
-                'px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ' +
+                'px-2.5 sm:px-3 py-2 rounded-xl text-base leading-none font-bold border-2 transition-colors cursor-pointer shadow-sm ' +
                 (darkMode
-                  ? 'bg-slate-800 border-slate-700 text-amber-300 hover:bg-slate-700'
-                  : 'bg-stone-100 border-stone-300 text-stone-800 hover:bg-stone-200')
+                  ? 'bg-amber-400 border-amber-200 text-slate-950 hover:bg-amber-300 shadow-amber-400/40'
+                  : 'bg-slate-900 border-slate-700 text-amber-300 hover:bg-slate-800')
               }
             >
               {darkMode ? '☀️' : '🌙'}
@@ -1632,7 +1979,7 @@ export default function Home() {
                 👨‍🍳
               </div>
               <h2 className={'text-2xl sm:text-4xl font-black tracking-tight pt-2 ' + labelTitleClass}>
-                שלום מה תרצה לבשל היום?
+                שלום, מה תרצה לבשל היום?
               </h2>
             </div>
 
@@ -1650,7 +1997,11 @@ export default function Home() {
                 <span className="text-4xl">📚</span>
                 <span className="text-lg font-black">1. לספר המתכונים</span>
                 <span className={'text-xs ' + mutedTextClass}>
-                  צפייה בכל המתכונים השמורים ({savedRecipes.length})
+                  {!bookCountReady
+                    ? 'צפייה בכל המתכונים השמורים'
+                    : savedRecipes.length === 1
+                    ? 'צפייה במתכון אחד שמור'
+                    : 'צפייה בכל המתכונים השמורים (' + savedRecipes.length + ')'}
                 </span>
               </button>
 
@@ -1836,6 +2187,7 @@ export default function Home() {
               <div className="space-y-2 pt-1">
                 <textarea
                   rows={4}
+                  dir="auto"
                   value={rawPasteText}
                   onChange={(e) => setRawPasteText(e.target.value)}
                   placeholder="הדבק כאן פוסט, הודעת וואטסאפ או טקסט מבלוג..."
@@ -2061,6 +2413,7 @@ export default function Home() {
                   <label className={'text-[11px] font-bold block mb-1 ' + labelTitleClass}>שם המתכון</label>
                   <input
                     type="text"
+                    dir="auto"
                     value={recipeName}
                     onChange={(e) => setRecipeName(e.target.value)}
                     placeholder="הקלד את שם המתכון..."
@@ -2074,17 +2427,40 @@ export default function Home() {
                   </label>
                   <textarea
                     rows={deviceType === 'mobile' ? (mobilePane === 'both' ? 6 : 11) : 16}
+                    dir={isEnglishDominant(unifiedRecipeText) ? 'ltr' : 'rtl'}
                     value={unifiedRecipeText}
                     onPaste={(e) => {
-                      if (!unifiedRecipeText.trim()) {
-                        const pasted = e.clipboardData.getData('text');
+                      const pasted = e.clipboardData.getData('text');
+                      const el = e.currentTarget;
+                      const replacesAll =
+                        !unifiedRecipeText.trim() ||
+                        (el.selectionStart === 0 && el.selectionEnd >= unifiedRecipeText.length);
+                      if (replacesAll && pasted.trim()) {
+                        // הדבקת מתכון חדש: כלים/סימונים/מטא מתאפסים, מנות נשמרות
                         const pastedTitle = cleanDetectedRecipeTitle(parseRecipeAndNotes(pasted).title || '');
                         setRecipeName(pastedTitle);
+                        setCheckedEquipment({});
+                        setCheckedItems({});
+                        setLineUnits({});
+                        setGlobalUnit('original');
+                        setScaleFactor(1);
+                        setCustomScale('1');
+                        setCustomScaleError('');
+                        const serv = parseServingsFromText(pasted);
+                        if (serv) {
+                          setOriginalServings(serv);
+                          setTargetServings(serv);
+                        }
+                        setImportMeta({ servingsKnown: !!serv });
                       }
                     }}
                     onChange={(e) => setUnifiedRecipeText(e.target.value)}
                     placeholder="התחל לכתוב או להדביק כאן את המתכון שלך...&#10;&#10;המערכת תפריד אוטומטית מצרכים, כלים נדרשים, הכנות מראש, שלבי הכנה והערות."
-                    className={'w-full p-3.5 rounded-xl border text-xs sm:text-sm leading-relaxed ' + inputClass}
+                    className={
+                      'w-full p-3.5 rounded-xl border text-xs sm:text-sm leading-relaxed ' +
+                      (isEnglishDominant(unifiedRecipeText) ? 'text-left ' : 'text-right ') +
+                      inputClass
+                    }
                   />
                 </div>
               </div>
@@ -2099,17 +2475,17 @@ export default function Home() {
                   <span>🔍 זוהה אוטומטית:</span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="px-2 py-0.5 rounded-md bg-orange-500/15 text-orange-700 font-extrabold">
-                      {parsedIngredients.filter((i) => !i.isGroupHeading).length} מצרכים
+                      {countLabel(parsedIngredients.filter((i) => !i.isGroupHeading).length, 'מצרך אחד', 'מצרכים')}
                     </span>
                     <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-800 font-extrabold">
-                      {equipmentList.length} כלים
+                      {countLabel(equipmentList.length, 'כלי אחד', 'כלים')}
                     </span>
                     <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 font-extrabold">
-                      {processedSteps.filter((s) => s.kind === 'step').length} שלבים
+                      {countLabel(processedSteps.filter((s) => s.kind === 'step').length, 'שלב אחד', 'שלבים')}
                     </span>
                     {notesList.length > 0 && (
                       <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-700 font-extrabold">
-                        {notesList.length} הערות
+                        {countLabel(notesList.length, 'הערה אחת', 'הערות')}
                       </span>
                     )}
                   </div>
@@ -2195,6 +2571,7 @@ export default function Home() {
                       </span>
                       <input
                         type="text"
+                        dir="auto"
                         value={recipeName}
                         onChange={(e) => setRecipeName(e.target.value)}
                         placeholder="הוסף שם למתכון..."
@@ -2205,7 +2582,7 @@ export default function Home() {
                             : 'bg-orange-50 border-orange-300 text-stone-900')
                         }
                       />
-                      {detectedYieldText && (
+                      {(detectedYieldText || importMeta.servingsKnown || editorServings) && (
                         <span
                           className={
                             'inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-extrabold border shrink-0 ' +
@@ -2215,8 +2592,40 @@ export default function Home() {
                           }
                         >
                           <span>🍽️</span>
-                          <span>{detectedYieldText}</span>
+                          <span>{detectedYieldText || countLabel(importMeta.servingsKnown ? targetServings : Math.max(1, Math.round((editorServings || targetServings) * scaleFactor)), 'מנה אחת', 'מנות')}</span>
                         </span>
+                      )}
+                      {metaFromNotes.timeText && (
+                        <span
+                          className={
+                            'inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-extrabold border shrink-0 ' +
+                            (darkMode
+                              ? 'bg-sky-950/70 border-sky-700/70 text-sky-200'
+                              : 'bg-sky-100/90 border-sky-300 text-sky-950')
+                          }
+                        >
+                          <span>⏱️</span>
+                          <span>{metaFromNotes.timeText}</span>
+                        </span>
+                      )}
+                      {metaFromNotes.sourceUrl && (
+                        <a
+                          href={metaFromNotes.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={metaFromNotes.sourceUrl}
+                          className={
+                            'inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-extrabold border shrink-0 max-w-[180px] ' +
+                            (darkMode
+                              ? 'bg-slate-800 border-slate-600 text-sky-300 hover:bg-slate-700'
+                              : 'bg-white border-stone-300 text-sky-800 hover:bg-sky-50')
+                          }
+                        >
+                          <span>🔗</span>
+                          <span dir="ltr" className="truncate [unicode-bidi:isolate]">
+                            {(() => { try { return new URL(metaFromNotes.sourceUrl).hostname.replace(/^www\./, ''); } catch { return 'מקור'; } })()}
+                          </span>
+                        </a>
                       )}
                     </div>
 
@@ -2287,7 +2696,7 @@ export default function Home() {
                                 }
                               >
                                 <span>📌</span>
-                                <span>{item.finalDisplayText}</span>
+                                <span dir="auto">{item.finalDisplayText}</span>
                               </li>
                             );
                           }
@@ -2326,9 +2735,9 @@ export default function Home() {
                                     }
                                   >
                                     <span
-                                      dir={/[A-Za-z]/.test(item.finalDisplayText) && !/[\u0590-\u05FF]/.test(item.finalDisplayText) ? 'ltr' : undefined}
-                                      className={/[A-Za-z]/.test(item.finalDisplayText) && !/[\u0590-\u05FF]/.test(item.finalDisplayText) ? 'text-left' : undefined}
-                                    >{item.finalDisplayText}</span>
+                                      dir={isEnglishDominant(item.finalDisplayText) ? 'ltr' : undefined}
+                                      className={isEnglishDominant(item.finalDisplayText) ? 'text-left [unicode-bidi:isolate]' : undefined}
+                                    >{renderWithFractions(item.finalDisplayText)}</span>
                                     {item.isOptional && (
                                       <span
                                         className={
@@ -2415,7 +2824,7 @@ export default function Home() {
                               }
                             >
                               {done ? '✓ ' : ''}
-                              {eq}
+                              <span dir="auto">{eq}</span>
                             </button>
                           );
                         })}
@@ -2447,7 +2856,7 @@ export default function Home() {
                                 }
                               >
                                 <span>{getHeadingBadgeIcon(entry.title)}</span>
-                                <span>{entry.title}</span>
+                                <span dir="auto">{entry.title}</span>
                               </div>
                             );
                           }
@@ -2475,13 +2884,15 @@ export default function Home() {
                                   {entry.stepNumber}
                                 </span>
                                 <p
+                                  dir={isEnglishDominant(entry.text) ? 'ltr' : undefined}
                                   className={
                                     (cookingMode || deviceType === 'mobile' ? 'text-sm sm:text-base ' : 'text-xs sm:text-sm ') +
                                     'leading-relaxed break-words min-w-0 flex-1 ' +
+                                    (isEnglishDominant(entry.text) ? 'text-left [unicode-bidi:isolate] ' : '') +
                                     (isChecked ? 'line-through' : '')
                                   }
                                 >
-                                  {entry.text}
+                                  {renderWithFractions(entry.text)}
                                 </p>
                               </div>
 
@@ -2678,7 +3089,9 @@ export default function Home() {
                       <div className="text-xs font-extrabold">💡 הערות וטיפים</div>
                       <ul className="list-disc list-inside text-xs space-y-0.5">
                         {notesList.map((n, i) => (
-                          <li key={i}>{n}</li>
+                          <li key={i} dir="auto" className="[overflow-wrap:anywhere]">
+                            {renderNoteText(n)}
+                          </li>
                         ))}
                       </ul>
                     </div>
@@ -2999,12 +3412,23 @@ export default function Home() {
                           const raw = customScale.trim().replace(',', '.');
                           if (!raw || raw === '-' || raw === '.') { setCustomScale(String(scaleFactor)); return; }
                           const parsed = parseFloat(raw);
-                          if (!Number.isFinite(parsed) || parsed <= 0) {
-                            setCustomScaleError('המכפיל חייב להיות גדול מ-0');
+                          if (!Number.isFinite(parsed)) {
+                            setCustomScaleError('המכפיל צריך להיות מספר, למשל 0.5 או 2');
+                            return;
+                          }
+                          if (parsed === 0) {
+                            setCustomScaleError('המכפיל לא יכול להיות אפס — צריך מספר גדול מאפס, למשל 0.5, 1 או 2');
+                            return;
+                          }
+                          if (parsed < 0) {
+                            setCustomScaleError('המכפיל לא יכול להיות שלילי — צריך מספר גדול מאפס, למשל 0.5, 1 או 2');
                             return;
                           }
                           if (parsed < 0.1) { setCustomScaleError('המכפיל המינימלי הוא 0.1'); return; }
-                          if (parsed > 50) { setCustomScaleError('המכפיל המקסימלי הוא 50'); return; }
+                          if (parsed > 50) {
+                            setCustomScaleError('המכפיל המקסימלי הוא 50 — הערך שהוזן גדול מדי, נסה עד 50');
+                            return;
+                          }
                           setCustomScaleError('');
                           setScaleFactor(parsed);
                           setCustomScale(String(parsed));
@@ -3012,11 +3436,12 @@ export default function Home() {
                         }}
                         onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                         aria-label="מכפיל מותאם אישית"
-                        className={'w-16 px-2 py-1.5 rounded-xl border text-xs font-extrabold text-center ' + inputClass}
+                        dir="ltr"
+                        className={'w-16 px-2 py-1.5 rounded-xl border text-xs font-extrabold text-center [unicode-bidi:isolate] ' + inputClass}
                       />
                     </div>
                     {customScaleError && (
-                      <div className="text-[11px] font-bold text-red-500">{customScaleError}</div>
+                      <div dir="rtl" className="text-[11px] font-bold text-red-500">{customScaleError}</div>
                     )}
                   </div>
 
@@ -3193,6 +3618,7 @@ export default function Home() {
                     <label className="block text-xs font-extrabold mb-1">שם המתכון</label>
                     <input
                       type="text"
+                      dir="auto"
                       value={saveModalTitle}
                       onChange={(e) => setSaveModalTitle(e.target.value)}
                       placeholder="הקלד שם למתכון..."

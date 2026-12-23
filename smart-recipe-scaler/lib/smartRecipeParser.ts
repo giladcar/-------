@@ -1,6 +1,10 @@
 import {
+  cleanRecipeLinePrefix,
+  expandGroupHeadingLines,
   extractRecipeFromText,
   extractRecipeTitleFromText,
+  isNoQuantityIngredientLine,
+  splitGroupHeadingIngredientLine,
   splitStepHeadingAndBody,
   stripTimerUiArtifacts,
 } from './recipeEngine';
@@ -8,6 +12,10 @@ import {
 export interface SmartParsedRecipe {
   title: string;
   yieldText?: string;
+  servings?: number;
+  prepTimeText?: string;
+  cookTimeText?: string;
+  totalTimeText?: string;
   ingredients: string[];
   equipment: string[];
   steps: string[];
@@ -31,13 +39,13 @@ const STOP_CLAUSE_RE =
   /\s+(?:ולבשל|לבשל|ולערבב|לערבב|ולטגן|לטגן|ולאפות|לאפות|ולכסות|לכסות|ולהרתיח|להרתיח|ולצנן|לצנן|להגיש|מגישים|על\s+אש|למשך|עד\s+ש|כדי\s+ש|בתנור|בסיר|במחבת)\b.*$/i;
 
 const UNIT_WORDS =
-  '(?:כוסות|כוס|כפות|כף|כפיות|כפית|גרם|גרמים|ג׳|ג\'|קילו|ק"ג|קג|מ"ל|מל|ליטר|חבילות|חבילה|חב׳|שקיות|שקית|קופסאות|קופסת|קופסה|פחיות|פחית|יחידות|יחידה|יח׳|פרוסות|פרוסה|שיני|שיניים|שן|ענפי|ענף|צרור|קורט|קמצוץ|חופן|גביעי|גביע|מיכל|מיכלי|קוביות|מקלות|cups?|tbsp|tablespoons?|tsp|teaspoons?|grams?|gr|g|kg|kilograms?|ml|milliliters?|liters?|l|oz|ounces?|lbs?|pounds?|pinch|pinches|cloves?|cans?|packages?|slices?|pieces?)';
+  '(?:כוסות|כוס|כפות|כף|כפיות|כפית|גרם|גרמים|ג׳|ג\'|קילו|ק"ג|קג|מ"ל|מל|ליטר|חבילות|חבילה|חב׳|שקיות|שקית|קופסאות|קופסת|קופסה|פחיות|פחית|יחידות|יחידה|יח׳|פרוסות|פרוסה|שיני|שיניים|שן|ענפי|ענף|צרור|קורט|קמצוץ|קמצוצים|חופן|גביעי|גביע|מיכל|מיכלי|קוביות|מקלות|cups?|tbsp|tablespoons?|tsp|teaspoons?|grams?|gr|g|kg|kilograms?|ml|milliliters?|liters?|l|oz|ounces?|lbs?|pounds?|pinch|pinches|cloves?|cans?|packages?|slices?|pieces?)';
 
 const NUMBER_WORDS =
-  '(?:-?\\d+(?:[.,/]\\d+)?|[½⅓⅔¼¾⅛]|אחד\\s+וחצי|אחת\\s+וחצי|one\\s+and\\s+a\\s+half|two\\s+and\\s+a\\s+half|חצי|רבע|שליש|שלושת\\s+רבעי|שלושה\\s+רבעים|שני\\s+שלישים|שני\\s+שליש|אחד|אחת|שניים|שתיים|שני|שתי|שלוש|שלושה|ארבע|ארבעה|חמש|חמישה|שש|שישה|שבע|שבעה|שמונה|תשע|תשעה|עשר|עשרה|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten)';
+  '(?:-?\\d+\\s*[½⅓⅔¼¾⅛]|-?\\d+(?:[.,/]\\d+)?|[½⅓⅔¼¾⅛]|אחד\\s+וחצי|אחת\\s+וחצי|one\\s+and\\s+a\\s+half|two\\s+and\\s+a\\s+half|חצי|רבע|שליש|שלושת\\s+רבעי|שלושה\\s+רבעים|שני\\s+שלישים|שני\\s+שליש|אחד|אחת|שניים|שתיים|שני|שתי|שלוש|שלושה|ארבע|ארבעה|חמש|חמישה|שש|שישה|שבע|שבעה|שמונה|תשע|תשעה|עשר|עשרה|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten)';
 
 const STANDALONE_EQUIPMENT_RE =
-  /^(?:(?:תבנית|סיר|מחבת|קערה|קערת|מטרפה|לקקן|מערוך|פומפייה|מסננת|קרש\s+חיתוך|מיקסר|בלנדר|מעבד\s+מזון|נייר\s+אפייה|רדיד\s+אלומיניום)(?:\s+[א-ת0-9*xX×"'-]+){0,5}|\d{2}\s*[*xX×]\s*\d{2}(?:\s*ס"מ)?)$/i;
+  /^(?:(?:תנור|קיסם|רשת(?:\s+(?:צינון|קירור|אפייה))?|תבנית|סיר|מחבת|קערה|קערת|מטרפה|לקקן|מערוך|פומפייה|מסננת|קרש\s+חיתוך|מיקסר|בלנדר|מעבד\s+מזון|נייר\s+אפייה|נייר\s+סופג|רדיד\s+אלומיניום)(?:\s+[א-ת0-9*xX×"'-]+){0,5}|\d{2}\s*[*xX×]\s*\d{2}(?:\s*ס"מ)?)$/i;
 
 export function extractRecipeYield(rawText: string): string {
   const lines = rawText
@@ -45,11 +53,21 @@ export function extractRecipeYield(rawText: string): string {
     .map((l) => l.trim())
     .filter(Boolean);
 
+  const labeled = rawText.match(
+    /(?:^|\n)\s*(?:מספר\s+)?(?:מנות|סועדים)\s*:\s*(\d+(?:\s*[-–]\s*\d+)?)/i
+  );
+  if (labeled) return labeled[1].replace(/\s+/g, '') + ' מנות';
+  const labeledEn = rawText.match(/(?:^|\n)\s*(?:servings?|serves|yield)\s*:\s*(\d+(?:\s*[-–]\s*\d+)?\s*(?:servings?)?)/i);
+  if (labeledEn) return labeledEn[1].replace(/\s+/g, ' ').trim();
+  const servesEn = rawText.match(/\bserves\s+(\d+(?:\s*[-–]\s*\d+)?)\b/i);
+  if (servesEn) return servesEn[1].replace(/\s+/g, '') + ' servings';
+
   const yieldPatterns: RegExp[] = [
     /(?:מהכמות\s+הזאת\s+(?:אמורות\s+לצאת|יוצאות|יוצאים)\s*)((?:כ-?|בסביבות\s+)?\d+(?:\s*[-–]\s*\d+)?\s+[א-ת"']{2,20})/i,
     /(?:כמות\s*:?\s*|מתאים\s+ל[-\s]?|מספיק\s+ל[-\s]?|ל[-\s]?)((?:כ-?|בסביבות\s+)?\d+(?:\s*[-–]\s*\d+)?\s+(?:מנות|מנה|סועדים|יחידות|לביבות|קציצות|עוגיות|מאפינס|פנקייקים|כדורים|פרוסות|לחמניות|בורקסים|כיסונים|קרפים|וופלים))/i,
-    /\b((?:כ-?|בסביבות\s+)?\d+(?:\s*[-–]\s*\d+)?\s+(?:מנות|מנה|סועדים|לביבות|קציצות|עוגיות|מאפינס|פנקייקים|לחמניות|בורקסים))\b/i,
-    /\b(תבנית\s+(?:אינגליש\s+קייק|עגולה|מלבנית|מרובעת)(?:\s+(?:אחת|24|26|28))?)\b/i,
+    /(?:^|[\s:(-])((?:כ-?|בסביבות\s+)?\d+(?:\s*[-–]\s*\d+)?\s+(?:מנות|מנה|סועדים|לביבות|קציצות|עוגיות|מאפינס|פנקייקים|לחמניות|בורקסים))(?![א-ת])/i,
+    /(?:^|[\s:(-])(תבנית\s+(?:אינגליש\s+קייק|עגולה|מלבנית|מרובעת)(?:\s+(?:אחת|24|26|28))?)(?![א-ת0-9])/i,
+    /\b(\d+(?:\s*[-–]\s*\d+)?\s+(?:servings?|portions?|cookies?|muffins?|pancakes?))\b/i,
   ];
 
   for (const line of lines) {
@@ -64,6 +82,45 @@ export function extractRecipeYield(rawText: string): string {
     }
   }
   return '';
+}
+
+export function extractRecipeServings(rawText: string): number | undefined {
+  const yieldText = extractRecipeYield(rawText);
+  if (/^תבנית/.test(yieldText)) return undefined;
+  const m = yieldText.match(/(\d+)/);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 0 && n <= 1000 ? n : undefined;
+}
+
+export function extractRecipeTimes(rawText: string): {
+  prepTimeText?: string;
+  cookTimeText?: string;
+  totalTimeText?: string;
+} {
+  const find = (labels: string): string | undefined => {
+    const re = new RegExp(
+      '(?:^|\\n)\\s*(?:' + labels + ')\\s*:\\s*([^\\n]{2,40})',
+      'i'
+    );
+    const m = rawText.match(re);
+    if (!m) return undefined;
+    const val = m[1].replace(/[.,;]+$/, '').replace(/\s+/g, ' ').trim();
+    return /\d/.test(val) ? val : undefined;
+  };
+  const prepTimeText = find('זמן\\s+הכנה|prep(?:aration)?\\s+time');
+  const cookTimeText = find('זמן\\s+(?:אפייה|אפיה|בישול|צלייה|טיגון)|cook(?:ing)?\\s+time|bake\\s+time');
+  let totalTimeText = find('זמן\\s+(?:כולל|כללי|הכנה\\s+כולל)|סה"כ\\s+זמן|total\\s+time');
+  if (!totalTimeText && prepTimeText && cookTimeText) {
+    const mins = (t: string) => {
+      const h = t.match(/(\d+(?:[.,]\d+)?)\s*(?:שעות|שעה|hours?|hrs?)/i);
+      const mm = t.match(/(\d+(?:[.,]\d+)?)\s*(?:דקות|דקה|minutes?|mins?)/i);
+      return (h ? Number(h[1].replace(',', '.')) * 60 : 0) + (mm ? Number(mm[1].replace(',', '.')) : 0);
+    };
+    const total = mins(prepTimeText) + mins(cookTimeText);
+    if (total > 0) totalTimeText = Math.round(total) + ' דקות';
+  }
+  return { prepTimeText, cookTimeText, totalTimeText };
 }
 
 export function cleanOcrNoise(rawText: string): string {
@@ -104,6 +161,7 @@ export function cleanOcrNoise(rawText: string): string {
 }
 
 function splitCombinedIngredientLines(items: string[]): string[] {
+  items = expandGroupHeadingLines(items);
   const result: string[] = [];
   const startQtyRe = new RegExp(
     '^(?:' + NUMBER_WORDS + '|' + UNIT_WORDS + '|שני\\s+שליש|שלושה\\s+רבעים|שלושת\\s+רבעי|קמצוץ)(?:\\s|$)',
@@ -131,14 +189,14 @@ function splitCombinedIngredientLines(items: string[]): string[] {
 }
 
 function isEquipmentSpecLine(line: string): boolean {
-  const clean = line.replace(/^[•*–—]+\s*/, '').replace(/^-\s+/, '').replace(/^\d+[.)](?!\d)\s+/, '').trim();
+  const clean = cleanRecipeLinePrefix(line).replace(/^\d+[.)](?!\d)\s+/, '').trim();
   if (!clean || clean.length > 120) return false;
   if (STANDALONE_EQUIPMENT_RE.test(clean)) return true;
 
   const startsWithTool = new RegExp(
     '^(?:' +
       NUMBER_WORDS +
-      '\\s+)?(?:תבנית|תבניות|סיר|סירים|מחבת|מחבתות|קערה|קערות|קערת|מטרפה|בלון\\s+הקצפה|לקקן|מערוך|פומפייה|מסננת|קרש\\s+חיתוך|מיקסר|בלנדר|מעבד\\s+מזון|נייר\\s+אפייה|רדיד\\s+אלומיניום)\\b',
+      '\\s+)?(?:תנור|קיסם|רשת|תבנית|תבניות|סיר|סירים|מחבת|מחבתות|קערה|קערות|קערת|מטרפה|בלון\\s+הקצפה|לקקן|מערוך|פומפייה|מסננת|קרש\\s+חיתוך|מיקסר|בלנדר|מעבד\\s+מזון|נייר\\s+אפייה|נייר\\s+סופג|רדיד\\s+אלומיניום)\\b',
     'i'
   ).test(clean);
 
@@ -165,7 +223,7 @@ function isNoteText(text: string): boolean {
 }
 
 function looksLikeStructuredItemLine(line: string): boolean {
-  const clean = line.replace(/^[•*–—]+\s*/, '').replace(/^-\s+/, '').trim();
+  const clean = cleanRecipeLinePrefix(line).trim();
   if (!clean) return false;
   if (/^0?\d{1,2}$/.test(clean)) return true;
   if (/^(?:\d+[.)](?!\d)\s+|[*•]\s*|-\s+)/.test(line)) return true;
@@ -274,6 +332,9 @@ function extractIngredientsFromProse(sentences: string[]): string[] {
     }
 
     if (item.length < 3 || item.length > 60) return;
+    // מנות/זמן אינם מצרכים ("4 מנות" נשמר בשדה servings)
+    if (/^\d+(?:\s*[-–]\s*\d+)?\s+(?:מנות|מנה|סועדים|servings?)\s*$/i.test(item)) return;
+    if (/^(?:מנות|סועדים|servings?)\s*:/i.test(item)) return;
     if (/\b(?:דקות|דקה|שעה|שעות|מעלות|אש|סיר|תבנית|מחבת|תנור|לפי\s+הצורך|minutes?|hours?|degrees?)\b/i.test(item)) return;
 
     const key = item.toLowerCase();
@@ -297,7 +358,7 @@ function extractIngredientsFromProse(sentences: string[]): string[] {
   const countNounRegex = new RegExp(
     '(?:^|[\\s,;(])(' +
       NUMBER_WORDS +
-      '\\s*(?:[*xX×]\\s*)?(?!דקות|דקה|שעות|שעה|שניות|שנייה|מעלות|פעמים|חלקים|שלבים|minutes?|hours?|seconds?|degrees?)[א-תa-zA-Z"\']{2,}(?:\\s+[א-תa-zA-Z"\']{2,}){0,2})',
+      '\\s*(?:[*xX×]\\s*)?(?!דקות|דקה|שעות|שעה|שניות|שנייה|מעלות|פעמים|חלקים|שלבים|מנות|מנה|סועדים|minutes?|hours?|seconds?|degrees?|servings?)[א-תa-zA-Z"\']{2,}(?:\\s+[א-תa-zA-Z"\']{2,}){0,2})',
     'gi'
   );
 
@@ -347,6 +408,9 @@ export function extractEquipmentFromText(text: string): string[] {
   // \b לא עובד סביב עברית ב-JS, וכלים מופיעים עם תחיליות (בקערה, לתבנית, במחבת).
   // לכן גבול ידני: תחילת שורה/רווח/פיסוק + תחילית אפשרית, ולא אות עברית אחרי הכלי.
   const hebrewPatterns: Array<{ body: string; fallbackLabel?: string }> = [
+    { body: 'תנור', fallbackLabel: 'תנור' },
+    { body: 'קיסם', fallbackLabel: 'קיסם' },
+    { body: 'רשת\\s+(?:צינון|קירור|אפייה)', fallbackLabel: 'רשת צינון' },
     { body: 'סיר\\s+(?:רחב\\s+ושטוח|רחב|גדול|בינוני|קטן|לחץ|סוטאז\'|סוטאז)' },
     { body: 'סיר', fallbackLabel: 'סיר' },
     { body: 'מחבת\\s+(?:רחבה|גדולה|פסים|נון-סטיק|עמוקה)' },
@@ -381,7 +445,7 @@ export function extractEquipmentFromText(text: string): string[] {
   };
 
   for (const p of hebrewPatterns) {
-    const regex = new RegExp('(?:^|[\\s,.;:()\\-])(?:[בלמהו])?(' + p.body + ')(?![א-ת])', 'g');
+    const regex = new RegExp('(?:^|[\\s,.;:()\\-])(?:[ובלמה]{1,2})?(' + p.body + ')(?![א-ת])', 'g');
     let m: RegExpExecArray | null;
     while ((m = regex.exec(text)) !== null) {
       addLabel(p.fallbackLabel || m[1] || m[0]);
@@ -404,7 +468,13 @@ export function extractEquipmentFromText(text: string): string[] {
     { regex: /\bblenders?\b/gi, label: 'בלנדר' },
     { regex: /\bstrainers?\b/gi, label: 'מסננת' },
     { regex: /\bgraters?\b/gi, label: 'פומפייה' },
+    { regex: /\boven\b/gi, label: 'תנור' },
+    { regex: /\btoothpicks?\b/gi, label: 'קיסם' },
+    { regex: /\b(?:wire|cooling)\s+rack\b/gi, label: 'רשת צינון' },
+    { regex: /\bpaper\s+towels?\b/gi, label: 'נייר סופג' },
   ];
+  if (/(?:^|[\s,.;:])(?:על|ל|מ)רשת(?![א-ת])/.test(text)) addLabel('רשת');
+
   for (const p of englishPatterns) {
     if (p.regex.test(text)) addLabel(p.label);
   }
@@ -480,7 +550,7 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   const notesHeaderRe = /^(?:הערות|טיפים|המלצות|notes?|tips?)\s*:?\s*$/i;
 
   for (const line of rawLines) {
-    const cleanNoBullet = line.replace(/^[•*–—]+\s*/, '').replace(/^-\s+/, '').trim();
+    const cleanNoBullet = cleanRecipeLinePrefix(line).trim();
     if (SOCIAL_FLUFF_RE.test(cleanNoBullet)) continue;
 
     if (equipHeaderRe.test(cleanNoBullet)) {
@@ -513,7 +583,7 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     remainingLines.push(line);
   }
 
-  const mergedLines = mergeStoryLines(remainingLines);
+  const mergedLines = mergeStoryLines(expandGroupHeadingLines(remainingLines));
   const allSentences = splitIntoSentences(mergedLines);
 
   const notes: string[] = [...explicitNotes];
@@ -547,7 +617,7 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   const standaloneTools: string[] = [...explicitEquipment];
   ingredients = ingredients.filter((ing) => {
     if (ing.startsWith('### ')) return true;
-    const cleanIng = ing.replace(/^[•*–—]+\s*/, '').replace(/^-\s+/, '').trim();
+    const cleanIng = cleanRecipeLinePrefix(ing).trim();
     if (STANDALONE_EQUIPMENT_RE.test(cleanIng) || isEquipmentSpecLine(cleanIng)) {
       const formattedTool = /^\d{2}\s*[*xX×]\s*\d{2}/.test(cleanIng) ? 'תבנית ' + cleanIng : cleanIng;
       if (!standaloneTools.includes(formattedTool)) standaloneTools.push(formattedTool);
@@ -558,7 +628,12 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
 
   if (steps.length === 0 && recipeSentences.length > 0) {
     for (const s of recipeSentences) {
-      const cleanS = s.replace(/^\d+[.)](?!\d)\s+/, '').trim();
+      const cleanS = cleanRecipeLinePrefix(s.replace(/^\d+[.)](?!\d)\s+/, '')).trim();
+      const groupSplitFallback = splitGroupHeadingIngredientLine(cleanS);
+      if (groupSplitFallback) {
+        ingredients.push(...groupSplitFallback);
+        continue;
+      }
       if (
         cleanS.length < 4 ||
         ingredients.includes(cleanS) ||
@@ -575,11 +650,27 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
 
   const cleanedSteps: string[] = [];
   for (const rawStepLine of steps) {
-    const cleanStepParagraph = rawStepLine.replace(/^\d+[.)](?!\d)\s+/, '').trim();
+    const cleanStepParagraph = cleanRecipeLinePrefix(
+      rawStepLine.replace(/^\d+[.)](?!\d)\s+/, '')
+    ).trim();
     if (!cleanStepParagraph || SOCIAL_FLUFF_RE.test(cleanStepParagraph)) continue;
 
-    if (cleanStepParagraph.startsWith('### ')) {
-      cleanedSteps.push(cleanStepParagraph);
+    const groupSplitStep = splitGroupHeadingIngredientLine(cleanStepParagraph);
+    if (groupSplitStep) {
+      ingredients.push(...groupSplitStep);
+      continue;
+    }
+
+    if (/^#{1,6}\s*/.test(cleanStepParagraph) ||
+        /^(?:אופן\s+ההכנה|אופן\s+הכנה|instructions?|directions?|steps?|method)\s*:/i.test(cleanStepParagraph)) {
+      const normalized = expandGroupHeadingLines([cleanStepParagraph]);
+      cleanedSteps.push(...normalized);
+      continue;
+    }
+
+    // מצרך בלי כמות שנפל לשלבים נשאר מצרך
+    if (ingredients.length > 0 && isNoQuantityIngredientLine(cleanStepParagraph)) {
+      if (!ingredients.includes(cleanStepParagraph)) ingredients.push(cleanStepParagraph);
       continue;
     }
 
@@ -610,7 +701,7 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
         continue;
       }
 
-      const cleanTimerStep = stripTimerUiArtifacts(cleanStep);
+      const cleanTimerStep = cleanRecipeLinePrefix(stripTimerUiArtifacts(cleanStep));
       if (cleanTimerStep) cleanedSteps.push(cleanTimerStep);
     }
   }
@@ -621,7 +712,9 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     return Boolean(next && !next.startsWith('### '));
   });
 
-  const detectedEquip = extractEquipmentFromText(recipeSentences.join('\n'));
+  const detectedEquip = extractEquipmentFromText(
+    recipeSentences.join('\n') + '\n' + steps.join('\n') + '\n' + notes.join('\n')
+  );
   const equipment = standaloneTools.filter(
     (t) => !/^(?:###\s*)?(?:לציפוי|להגשה|למילוי|לבצק|לרוטב|למלית|לקישוט|לקרם)\s*:?$/.test(t.trim())
   );
@@ -646,11 +739,18 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     });
   }
 
-  const yieldText = extractRecipeYield(rawInput);
+  const yieldText = extractRecipeYield(rawInput) || extractRecipeYield(cleaned);
+  const servings = extractRecipeServings(rawInput) ?? extractRecipeServings(cleaned);
+  const times = extractRecipeTimes(rawInput);
+  const cleanedTimes = extractRecipeTimes(cleaned);
 
   return {
     title,
     yieldText,
+    servings,
+    prepTimeText: times.prepTimeText ?? cleanedTimes.prepTimeText,
+    cookTimeText: times.cookTimeText ?? cleanedTimes.cookTimeText,
+    totalTimeText: times.totalTimeText ?? cleanedTimes.totalTimeText,
     ingredients,
     equipment,
     steps,

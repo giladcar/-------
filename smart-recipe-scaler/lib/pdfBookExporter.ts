@@ -176,7 +176,7 @@ function recipeTags(rec: SavedRecipeItem): string[] {
     tags.push(rec.subCategory);
   if (rec.dietMode === 'gluten-free') tags.push('ללא גלוטן');
   else if (rec.dietMode === 'vegan') tags.push('טבעוני');
-  tags.push(rec.targetServings + ' מנות');
+  tags.push(servingsLabel(rec.targetServings));
   if (rec.favorite) tags.push('מועדף ★');
   const out = tags.slice(0, 3);
   while (out.length < 3) out.push('');
@@ -192,6 +192,194 @@ function splitNotes(steps: string[]): { steps: string[]; notes: string[] } {
     else main.push(st);
   }
   return { steps: main, notes };
+}
+
+
+// ===== תיקוני תצוגת ספר: כותרות קבוצה, שברים, כלים ודקדוק =====
+function stripGroupMarker(line: string): string | null {
+  const m = line.trim().match(/^#{1,6}\s*(.+)$/);
+  return m ? m[1].trim() : null;
+}
+
+// כותרת קבוצה אמיתית היא קצרה (עד ~6 מילים / 40 תווים) או מסתיימת בנקודתיים;
+// משפט תיאור ארוך אינו כותרת ויוצג כשורת טקסט רגילה.
+function isShortGroupHeading(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  if (/[:：]\s*$/.test(clean)) return true;
+  return clean.length <= 40 && clean.split(/\s+/).filter(Boolean).length <= 6;
+}
+
+const FRACTION_GLYPHS: Record<string, string> = {
+  '25': '¼',
+  '33': '⅓',
+  '333': '⅓',
+  '5': '½',
+  '50': '½',
+  '67': '⅔',
+  '666': '⅔',
+  '667': '⅔',
+  '75': '¾',
+};
+const SLASH_FRACTIONS: Record<string, string> = {
+  '1/4': '¼',
+  '1/3': '⅓',
+  '1/2': '½',
+  '2/3': '⅔',
+  '3/4': '¾',
+};
+
+// המרת כמויות עשרוניות לגליפי שבר קריאים (0.5 ← ½, 1.5 ← 1½),
+// בלי לגעת באחוזים, טמפרטורה, זמנים או מספרים ארוכים יותר.
+function formatFractions(text: string): string {
+  if (!text) return text;
+  let out = text.replace(
+    /(^|[^\d.,/])(\d+)\s+(\d+)\s*\/\s*(\d+)(?![\d/])/g,
+    (m, prefix: string, whole: string, num: string, den: string) => {
+      const g = SLASH_FRACTIONS[num + '/' + den];
+      return g ? prefix + whole + g : m;
+    }
+  );
+  out = out.replace(
+    /(^|[^\d.,/])(\d+)\s*\/\s*(\d+)(?![\d/])(?!\s*(?:%|אחוז))/g,
+    (m, prefix: string, num: string, den: string) => {
+      const g = SLASH_FRACTIONS[num + '/' + den];
+      return g ? prefix + g : m;
+    }
+  );
+  out = out.replace(
+    /(^|[^\d.,/])(\d+)[.,](25|333|33|50|5|667|666|67|75)(?!\d)(?![.,]\d)(?!\s*(?:%|אחוז|מעלות|°|דקות|דקה|שעות|שעה|שניות|שנייה|ימים|יום))/g,
+    (_m, prefix: string, whole: string, frac: string) => {
+      const g = FRACTION_GLYPHS[frac];
+      const w = parseInt(whole, 10);
+      return prefix + (w > 0 ? String(w) + g : g);
+    }
+  );
+  return out;
+}
+
+const TOOL_PHRASES: Array<{ canonical: string; forms: string[] }> = [
+  { canonical: 'נייר סופג', forms: ['נייר סופג'] },
+  { canonical: 'נייר אפייה', forms: ['נייר אפייה', 'נייר אפיה'] },
+  {
+    canonical: 'תבנית אפייה',
+    forms: ['תבנית אפייה', 'תבנית אפיה', 'תבניות אפייה', 'תבניות אפיה'],
+  },
+  { canonical: 'מעבד מזון', forms: ['מעבד מזון'] },
+  { canonical: 'קערה', forms: ['קערה', 'קערות', 'קערת'] },
+  { canonical: 'מחבת', forms: ['מחבת', 'מחבתות'] },
+  { canonical: 'תבנית', forms: ['תבנית', 'תבניות'] },
+  { canonical: 'מטרפה', forms: ['מטרפה', 'מטרפות', 'מטרפת'] },
+  { canonical: 'סיר', forms: ['סיר', 'סירים'] },
+  { canonical: 'תנור', forms: ['תנור', 'תנורים'] },
+  { canonical: 'קיסם', forms: ['קיסם', 'קיסמים'] },
+  { canonical: 'כף', forms: ['כף'] },
+  { canonical: 'סכין', forms: ['סכין', 'סכינים'] },
+  { canonical: 'קרש', forms: ['קרש', 'קרשים'] },
+  { canonical: 'מסננת', forms: ['מסננת', 'מסננות'] },
+  { canonical: 'מיקסר', forms: ['מיקסר', 'מיקסרים'] },
+  { canonical: 'רשת', forms: ['רשת', 'רשתות'] },
+];
+
+function cleanToolWord(w: string): string {
+  return w.replace(/^[^\u0590-\u05FFa-zA-Z]+|[^\u0590-\u05FFa-zA-Z]+$/g, '');
+}
+
+function wordMatchesTool(word: string, formWord: string): boolean {
+  if (word === formWord) return true;
+  // קידומות עבריות נפוצות: בקערה, למחבת, התבנית, ובסיר...
+  for (const p of ['וה', 'וב', 'ול', 'ב', 'ל', 'ה', 'ו', 'ש']) {
+    if (word.startsWith(p) && word.slice(p.length) === formWord) return true;
+  }
+  return false;
+}
+
+// חילוץ כלים רק ממה שהופיע במפורש בשלבים, לפי סדר ההופעה.
+function extractEquipmentFromSteps(stepsText: string): string[] {
+  const tokens = stepsText.split(/\s+/).map(cleanToolWord).filter(Boolean);
+  const used = tokens.map(() => false);
+  const found: Array<{ name: string; at: number }> = [];
+  for (const tool of TOOL_PHRASES) {
+    for (const form of tool.forms) {
+      const fw = form.split(' ');
+      for (let i = 0; i + fw.length <= tokens.length; i++) {
+        if (used[i]) continue;
+        if (!fw.every((w, j) => wordMatchesTool(tokens[i + j], w))) continue;
+        if (tool.canonical === 'כף') {
+          // "כף שמן" היא כמות, לא כלי; כלי רק בהקשר מפורש (בכף / עם כף / כף עץ...)
+          const prev = tokens[i - 1] || '';
+          const next = tokens[i + 1] || '';
+          const ok =
+            tokens[i] === 'בכף' ||
+            prev === 'עם' ||
+            ['עץ', 'סיליקון', 'ערבוב', 'הגשה', 'מחוררת'].indexOf(next) >= 0;
+          if (!ok) continue;
+        }
+        if (!found.some((f) => f.name === tool.canonical)) {
+          found.push({ name: tool.canonical, at: i });
+        }
+        for (let j = 0; j < fw.length; j++) used[i + j] = true;
+        break;
+      }
+    }
+  }
+  return found
+    .sort((a, b) => a.at - b.at)
+    .map((f) => f.name)
+    .slice(0, 12);
+}
+
+// כלים מהנתונים אם קיימים (equipment), אחרת מסעיף "כלים:" בשלבים, אחרת חילוץ מהשלבים.
+function recipeEquipment(rec: SavedRecipeItem, fallbackSteps: string[]): string[] {
+  const raw: unknown = (rec as SavedRecipeItem & { equipment?: unknown }).equipment;
+  let list: string[] = [];
+  if (Array.isArray(raw)) {
+    list = raw
+      .map((x) => String(x).trim().replace(/^[•\-*]\s*/, ''))
+      .filter(Boolean);
+  } else if (typeof raw === 'string') {
+    list = raw
+      .split(/\n|,/)
+      .map((x) => x.trim().replace(/^[•\-*]\s*/, ''))
+      .filter(Boolean);
+  }
+  if (list.length === 0 && rec.rawSteps) {
+    const lines = rec.rawSteps.split('\n').map((s) => s.trim());
+    const start = lines.findIndex((l) => /^(?:כלים|ציוד|כלים וציוד)\s*:?$/.test(l));
+    if (start >= 0) {
+      for (const l of lines.slice(start + 1)) {
+        if (!l) {
+          if (list.length > 0) break;
+          continue;
+        }
+        if (/^(?:אופן ההכנה|הערות|מצרכים|חומרים)\s*:?$/.test(l)) break;
+        list.push(l.replace(/^[•\-*]\s*/, ''));
+        if (list.length >= 12) break;
+      }
+    }
+  }
+  const dedup = Array.from(new Set(list)).slice(0, 12);
+  if (dedup.length > 0) return dedup;
+  return extractEquipmentFromSteps(rec.rawSteps || fallbackSteps.join('\n'));
+}
+
+// אם סעיף הכלים תקוע בתוך השלבים, לא להציג אותו גם כשלב ממוספר.
+function removeEquipmentSection(steps: string[], equipment: string[]): string[] {
+  const idx = steps.findIndex((l) => /^(?:כלים|ציוד|כלים וציוד)\s*:?$/.test(l.trim()));
+  if (idx < 0) return steps;
+  const equipSet = new Set(equipment.map((e) => e.trim()));
+  const out = steps.slice(0, idx);
+  let i = idx + 1;
+  while (i < steps.length && equipSet.has(steps[i].trim().replace(/^[•\-*]\s*/, ''))) i++;
+  return out.concat(steps.slice(i));
+}
+
+function recipesCountLabel(n: number): string {
+  return n === 1 ? 'מתכון אחד' : n + ' מתכונים';
+}
+
+function servingsLabel(n: number): string {
+  return n === 1 ? 'מנה אחת' : n + ' מנות';
 }
 
 function renderPagesToJpegDataUrls(params: {
@@ -222,8 +410,8 @@ function renderPagesToJpegDataUrls(params: {
     if (!ctx) return null;
     drawPageFrame(ctx, widthPx, heightPx);
     if (footerPage !== undefined) {
-      drawAlignedLine(ctx, bookTitle, rightEdge, heightPx - 88, '19px Arial, sans-serif', '#5b7a68', 'right');
-      drawAlignedLine(ctx, 'עמוד ' + footerPage, marginX + 70, heightPx - 88, 'bold 19px Arial, sans-serif', GREEN, 'left');
+      drawAlignedLine(ctx, bookTitle, rightEdge, heightPx - 80, '19px Arial, sans-serif', '#5b7a68', 'right');
+      drawAlignedLine(ctx, 'עמוד ' + footerPage, marginX + 56, heightPx - 80, 'bold 19px Arial, sans-serif', GREEN, 'left');
     }
     return { canvas, ctx };
   };
@@ -265,8 +453,8 @@ function renderPagesToJpegDataUrls(params: {
     const { canvas, ctx } = cover;
     drawSprig(ctx, marginX + 6, 86, 1.05, false, false);
     drawSprig(ctx, widthPx - marginX - 6, 86, 1.05, true, false);
-    drawSprig(ctx, marginX + 6, heightPx - 86, 1.05, false, true);
-    drawSprig(ctx, widthPx - marginX - 6, heightPx - 86, 1.05, true, true);
+    drawSprig(ctx, marginX + 6, heightPx - 175, 1.05, false, true);
+    drawSprig(ctx, widthPx - marginX - 6, heightPx - 175, 1.05, true, true);
     const h = framedTitle(ctx, bookTitle, heightPx / 2 - 40, 62, 760);
     drawDotSeparator(ctx, centerX, heightPx / 2 - 40 + h / 2 + 58);
     drawAlignedLine(
@@ -288,7 +476,7 @@ function renderPagesToJpegDataUrls(params: {
     if (tocPage) {
       let { canvas, ctx } = tocPage;
       drawSprig(ctx, marginX + 2, 80, 0.8, false, false);
-      drawSprig(ctx, widthPx - marginX - 2, heightPx - 80, 0.8, true, true);
+      drawSprig(ctx, widthPx - marginX - 2, heightPx - 175, 0.8, true, true);
       drawAlignedLine(ctx, 'תוכן עניינים', centerX, 120, 'bold 46px Arial, sans-serif', GREEN, 'center');
       drawDotSeparator(ctx, centerX, 196);
       let y = 240;
@@ -350,8 +538,8 @@ function renderPagesToJpegDataUrls(params: {
       const { canvas, ctx } = page;
       drawSprig(ctx, marginX + 6, 86, 1.0, false, false);
       drawSprig(ctx, widthPx - marginX - 6, 86, 1.0, true, false);
-      drawSprig(ctx, marginX + 6, heightPx - 86, 1.0, false, true);
-      drawSprig(ctx, widthPx - marginX - 6, heightPx - 86, 1.0, true, true);
+      drawSprig(ctx, marginX + 6, heightPx - 175, 1.0, false, true);
+      drawSprig(ctx, widthPx - marginX - 6, heightPx - 175, 1.0, true, true);
       drawAlignedLine(
         ctx,
         banner.kind === 'category-banner' ? 'קטגוריה ראשית' : banner.category,
@@ -365,7 +553,7 @@ function renderPagesToJpegDataUrls(params: {
       drawDotSeparator(ctx, centerX, heightPx / 2 - 60 + h / 2 + 56);
       drawAlignedLine(
         ctx,
-        (banner.recipeCount || 0) + ' מתכונים בחלק זה',
+        recipesCountLabel(banner.recipeCount || 0) + ' בחלק זה',
         centerX,
         heightPx / 2 - 60 + h / 2 + 90,
         '26px Arial, sans-serif',
@@ -380,11 +568,15 @@ function renderPagesToJpegDataUrls(params: {
       if (blk.kind !== 'recipe-part' || !blk.recipe) continue;
       const rec = blk.recipe;
       const factor = rec.originalServings > 0 ? rec.targetServings / rec.originalServings : 1;
-      const { steps, notes } = splitNotes(blk.steps || []);
+      const equipment = blk.isContinuation ? [] : recipeEquipment(rec, blk.steps || []);
+      const { steps, notes } = splitNotes(removeEquipmentSection(blk.steps || [], equipment));
       const ings = (blk.ingredients || []).map((l) =>
-        l.startsWith('###')
+        stripGroupMarker(l) !== null
           ? l
-          : parseAndScaleLine(l, factor, rec.dietMode, rec.convertToGrams, measureSystem).displayText
+          : formatFractions(
+              parseAndScaleLine(l, factor, rec.dietMode, rec.convertToGrams, measureSystem)
+                .displayText
+            )
       );
 
       // עמודות: מימין שלבים (רחבה), משמאל חומרים
@@ -398,29 +590,50 @@ function renderPagesToJpegDataUrls(params: {
       const bodyFont = '24px Arial, sans-serif';
       const lineH = 36;
 
-      interface ColItem { text: string; kind: 'line' | 'head' | 'sep'; }
+      interface ColItem { text: string; kind: 'line' | 'head' | 'sep' | 'desc'; }
+      const measureCtx = document.createElement('canvas').getContext('2d')!;
       const stepItems: ColItem[] = [];
+      let stepNo = 0;
       steps.forEach((st, i) => {
-        if (i > 0 && i % 4 === 0) stepItems.push({ text: '', kind: 'sep' });
+        const head = stripGroupMarker(st);
+        if (head !== null) {
+          // מפריד נקודות רק לפני כותרת קבוצה אמיתית, לא באמצע רשימת שלבים
+          if (i > 0) stepItems.push({ text: '', kind: 'sep' });
+          wrapHebrewLine(
+            measureCtx,
+            head.replace(/[:：]\s*$/, ''),
+            stepColW - 16,
+            'bold 24px Arial, sans-serif'
+          ).forEach((l) => stepItems.push({ text: l, kind: 'head' }));
+          return;
+        }
+        stepNo += 1;
         wrapHebrewLine(
-          // מדידה זמנית על קנבס עזר
-          document.createElement('canvas').getContext('2d')!,
-          i + 1 + '. ' + st,
+          measureCtx,
+          stepNo + '. ' + formatFractions(st),
           stepColW - 16,
           bodyFont
         ).forEach((l) => stepItems.push({ text: l, kind: 'line' }));
       });
       const ingItems: ColItem[] = [];
       for (const ing of ings) {
-        if (ing.startsWith('###')) {
-          ingItems.push({ text: ing.replace(/^###\s*/, ''), kind: 'head' });
-        } else {
+        const head = stripGroupMarker(ing);
+        if (head !== null && isShortGroupHeading(head)) {
           wrapHebrewLine(
-            document.createElement('canvas').getContext('2d')!,
-            ing,
-            ingColW - 44,
-            bodyFont
-          ).forEach((l) => ingItems.push({ text: l, kind: 'line' }));
+            measureCtx,
+            head.replace(/[:：]\s*$/, ''),
+            ingColW - 16,
+            'bold 24px Arial, sans-serif'
+          ).forEach((l) => ingItems.push({ text: l, kind: 'head' }));
+        } else if (head !== null) {
+          // משפט תיאור ארוך: טקסט רגיל, בלי כותרת ורודה ובלי עיגול סימון
+          wrapHebrewLine(measureCtx, formatFractions(head), ingColW - 16, bodyFont).forEach(
+            (l) => ingItems.push({ text: l, kind: 'desc' })
+          );
+        } else {
+          wrapHebrewLine(measureCtx, ing, ingColW - 44, bodyFont).forEach((l) =>
+            ingItems.push({ text: l, kind: 'line' })
+          );
         }
       }
 
@@ -482,6 +695,32 @@ function renderPagesToJpegDataUrls(params: {
             }
           });
           y += 58 + 34;
+
+          // כלים (רק אם יש)
+          if (equipment.length > 0) {
+            const equipFont = '23px Arial, sans-serif';
+            const equipLines = wrapHebrewLine(
+              ctx,
+              'כלים: ' + equipment.join(' • '),
+              contentWidth - 56,
+              equipFont
+            );
+            const equipBoxH = equipLines.length * 32 + 30;
+            ctx.save();
+            ctx.strokeStyle = TEAL;
+            ctx.lineWidth = 2.2;
+            ctx.strokeRect(marginX, y, contentWidth, equipBoxH);
+            ctx.strokeStyle = PINK;
+            ctx.lineWidth = 1.4;
+            ctx.strokeRect(marginX + 7, y + 7, contentWidth - 14, equipBoxH - 14);
+            ctx.restore();
+            let equipY = y + 16;
+            for (const l of equipLines) {
+              drawAlignedLine(ctx, l, rightEdge - 24, equipY, equipFont, INK, 'right');
+              equipY += 32;
+            }
+            y += equipBoxH + 28;
+          }
         } else {
           drawAlignedLine(
             ctx,
@@ -521,10 +760,12 @@ function renderPagesToJpegDataUrls(params: {
         let sy = y;
         while (sIdx < stepItems.length) {
           const item = stepItems[sIdx];
-          const need = item.kind === 'sep' ? 34 : lineH;
+          const need = item.kind === 'sep' ? 34 : item.kind === 'head' ? 42 : lineH;
           if (sy + need > bodyBottom) break;
           if (item.kind === 'sep') {
             drawDotSeparator(ctx, stepRight - stepColW / 2, sy + 16);
+          } else if (item.kind === 'head') {
+            drawAlignedLine(ctx, item.text, stepRight, sy + 4, 'bold 24px Arial, sans-serif', PINK_DARK, 'right');
           } else {
             drawAlignedLine(ctx, item.text, stepRight, sy, bodyFont, INK, 'right');
             ctx.save();
@@ -547,6 +788,16 @@ function renderPagesToJpegDataUrls(params: {
           if (iy + need > bodyBottom) break;
           if (item.kind === 'head') {
             drawAlignedLine(ctx, item.text, ingRight, iy + 6, 'bold 24px Arial, sans-serif', PINK_DARK, 'right');
+          } else if (item.kind === 'desc') {
+            drawAlignedLine(ctx, item.text, ingRight, iy, bodyFont, '#3d5c4a', 'right');
+            ctx.save();
+            ctx.strokeStyle = 'rgba(20,83,45,0.28)';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(marginX, iy + lineH - 6);
+            ctx.lineTo(ingRight, iy + lineH - 6);
+            ctx.stroke();
+            ctx.restore();
           } else {
             // עיגול סימון
             ctx.save();
@@ -585,13 +836,15 @@ function renderPagesToJpegDataUrls(params: {
         ctx.lineWidth = 2.6;
         ctx.strokeRect(marginX, ny, contentWidth, notesH);
         ctx.restore();
-        drawAlignedLine(ctx, 'הערות', rightEdge - 22, ny + 16, 'bold 24px Arial, sans-serif', GREEN, 'right');
+        if (isLast && notes.length > 0) {
+          drawAlignedLine(ctx, 'הערות', rightEdge - 22, ny + 16, 'bold 24px Arial, sans-serif', GREEN, 'right');
+        }
         drawSprig(ctx, marginX + 16, ny + notesH - 8, 0.52, true, true);
         let noteY = ny + 62;
         const noteLines: string[] = [];
         if (isLast) {
           for (const n of notes) {
-            noteLines.push(...wrapHebrewLine(ctx, n, contentWidth - 130, '23px Arial, sans-serif'));
+            noteLines.push(...wrapHebrewLine(ctx, formatFractions(n), contentWidth - 130, '23px Arial, sans-serif'));
           }
         }
         for (let r = 0; r < 3; r++) {

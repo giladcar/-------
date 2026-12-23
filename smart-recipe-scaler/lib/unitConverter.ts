@@ -162,7 +162,15 @@ function matchUnitWord(word: string): Exclude<ConversionUnit, 'original'> | null
 }
 
 function formatSmartNumber(n: number): string {
+  if (n >= 1000) return Number(n.toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 });
   if (n >= 100) return String(Math.round(n));
+  // שברים נפוצים כגליפים (2½ במקום 2.5)
+  const whole = Math.floor(n);
+  const rem = n - whole;
+  const glyphs: Array<[number, string]> = [[0.5, '½'], [0.25, '¼'], [0.75, '¾'], [1 / 3, '⅓'], [2 / 3, '⅔'], [0.125, '⅛']];
+  for (const [val, glyph] of glyphs) {
+    if (Math.abs(rem - val) < 0.01) return whole > 0 ? whole + glyph : glyph;
+  }
   if (n >= 10) return String(Math.round(n * 10) / 10).replace(/\.0$/, '');
   return String(Math.round(n * 100) / 100).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
 }
@@ -186,14 +194,10 @@ export function formatHebrewAmountWithUnit(
   }
 
   if (unit === 'pinch') {
-    if (amount <= 0.65) return 'חצי קמצוץ';
-    const whole = Math.floor(amount);
-    const rem = amount - whole;
-    if (whole === 0 && rem > 0.65) return 'קמצוץ';
-    if (whole === 1 && rem < 0.25) return 'קמצוץ';
-    if (whole === 1 && rem >= 0.25 && rem <= 0.75) return 'קמצוץ וחצי';
-    const rounded = Math.max(1, Math.round(amount));
-    return rounded === 1 ? 'קמצוץ' : rounded + ' קמצוצים';
+    // תמיד "קמצוץ" (לא "קמצוצים"), עם גליף שבר כשצריך
+    if (amount < 0.75) return '½ קמצוץ';
+    if (Math.abs(amount - 1) < 0.25) return 'קמצוץ';
+    return formatSmartNumber(Math.round(amount * 2) / 2) + ' קמצוץ';
   }
 
   if ((unit === 'cup' || unit === 'tsp') && amount > 0 && amount < 0.14) {
@@ -247,48 +251,32 @@ export function formatHebrewAmountWithUnit(
     kg: 'קילו',
   };
   const oneUnitPhrase: Record<string, string> = {
-    cup: 'כוס אחת',
-    tbsp: 'כף אחת',
-    tsp: 'כפית אחת',
-    liter: 'ליטר',
-    kg: 'קילו',
+    cup: '1 כוס',
+    tbsp: '1 כף',
+    tsp: '1 כפית',
+    liter: '1 ליטר',
+    kg: '1 קילו',
+  };
+
+  const glyphMap: Record<Exclude<FracLabel, null>, string> = {
+    quarter: '¼',
+    third: '⅓',
+    half: '½',
+    twoThirds: '⅔',
+    threeQuarters: '¾',
   };
 
   if (adjustedWhole === 0 && matchedFrac) {
-    const prefixMap: Record<Exclude<FracLabel, null>, string> = {
-      quarter: 'רבע',
-      third: 'שליש',
-      half: 'חצי',
-      twoThirds: 'שני שליש',
-      threeQuarters: 'שלושת רבעי',
-    };
-    return prefixMap[matchedFrac] + ' ' + singular[unit];
+    return glyphMap[matchedFrac] + ' ' + singular[unit];
   }
 
   if (adjustedWhole === 1 && !matchedFrac) {
     return oneUnitPhrase[unit];
   }
 
-  if (adjustedWhole === 1 && matchedFrac) {
-    const suffixMap: Record<Exclude<FracLabel, null>, string> = {
-      quarter: 'ורבע',
-      third: 'ושליש',
-      half: 'וחצי',
-      twoThirds: 'ושני שליש',
-      threeQuarters: 'ושלושת רבעי',
-    };
-    return singular[unit] + ' ' + suffixMap[matchedFrac];
-  }
-
-  if (adjustedWhole >= 2 && matchedFrac) {
-    const midMap: Record<Exclude<FracLabel, null>, string> = {
-      quarter: 'ורבע',
-      third: 'ושליש',
-      half: 'וחצי',
-      twoThirds: 'ושני שליש',
-      threeQuarters: 'ושלושת רבעי',
-    };
-    return adjustedWhole + ' ' + midMap[matchedFrac] + ' ' + plural[unit];
+  if (adjustedWhole >= 1 && matchedFrac) {
+    // 1½ כוסות / 2½ כפות — גליף צמוד למספר, יחידה בריבוי מעל 1
+    return adjustedWhole + glyphMap[matchedFrac] + ' ' + plural[unit];
   }
 
   return adjustedWhole + ' ' + plural[unit];
@@ -316,7 +304,7 @@ export function convertIngredientLine(
   }
 
   const cleanedLine = normalizeMultiplicationInIngredientLine(displayLine)
-    .replace(/^(?:[•*]\s*|-\s+)/, '')
+    .replace(/^(?:[•*▪▫]+\s*|[-–—]+\s*(?=[א-תA-Za-z]))/, '')
     .replace(/\(\s*~?\s*[\d,]+(?:\.\d+)?\s*גרם\s*(?:,\s*הערכה)?\s*\)/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();

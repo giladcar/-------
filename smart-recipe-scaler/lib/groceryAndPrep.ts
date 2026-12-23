@@ -95,6 +95,8 @@ const UNIT_CANONICAL: Record<string, string> = {
   צרור: 'צרור',
   צרורות: 'צרור',
   קורט: 'קורט',
+  קמצוץ: 'קמצוץ',
+  קמצוצים: 'קמצוץ',
   פרוסה: 'פרוסות',
   פרוסות: 'פרוסות',
   שן: 'שיני',
@@ -173,6 +175,7 @@ function parseQuantityToken(raw: string): { amount: number | null; rest: string 
 }
 
 function formatAmountHebrew(num: number): string {
+  if (num >= 1000) return Number(num.toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 });
   const rounded = Math.round(num * 100) / 100;
   const whole = Math.floor(rounded);
   const frac = Math.round((rounded - whole) * 100);
@@ -185,7 +188,7 @@ function formatAmountHebrew(num: number): string {
   else if (Math.abs(frac - 67) <= 2) fracStr = '⅔';
 
   if (fracStr) {
-    return whole > 0 ? whole + ' ' + fracStr : fracStr;
+    return whole > 0 ? whole + fracStr : fracStr;
   }
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace(/\.0$/, '');
 }
@@ -255,6 +258,9 @@ function normalizeIngredientIdentity(rawName: string): {
   if (CANONICAL_NAMES[lower]) {
     return CANONICAL_NAMES[lower];
   }
+  if (/^(?:תפוחי\s+אדמה|תפוח\s+אדמה|תפו"א)(?:\s|$)/.test(lower)) {
+    return CANONICAL_NAMES['תפוחי אדמה'];
+  }
 
   return {
     key: lower,
@@ -284,8 +290,15 @@ export function aggregateGroceryList(recipes: SavedGroceryRecipe[]): {
 
   for (const recipe of recipes) {
     for (const rawLine of recipe.ingredients) {
-      const lineWithoutHint = rawLine.replace(/\(~[^)]+\)/g, '').replace(/⚠️.*$/, '').replace(/^(?:[•*]\s*|-\s+)/, '').trim();
+      const lineWithoutHint = rawLine
+        .replace(/\(~[^)]+\)/g, '')
+        .replace(/⚠️.*$/, '')
+        .replace(/^(?:[•*▪▫]+\s*|[-–—]+\s*(?=[א-תA-Za-z]))/, '')
+        // "לציפוי: 100 גרם שוקולד" נספר כמצרך רגיל בלי הכותרת
+        .replace(/^(?:###\s*)?(?:לציפוי|להגשה|לרוטב|לבצק|למילוי|למלית|לקרם|לקישוט|לבסיס|לתחתית|לגנאש|for\s+the\s+[a-z][a-z\s-]*)\s*:\s*/i, '')
+        .trim();
       if (!lineWithoutHint || lineWithoutHint.startsWith('###')) continue;
+      if (/^(?:לציפוי|להגשה|לרוטב|לבצק|למילוי|למלית|לקרם|לקישוט|לבסיס|לתחתית|לגנאש)\s*:?$/.test(lineWithoutHint)) continue;
       if (lineWithoutHint.length > 65 || stepVerbGuard.test(lineWithoutHint)) continue;
 
       const { amount, rest } = parseQuantityToken(lineWithoutHint);
@@ -363,14 +376,18 @@ export function aggregateGroceryList(recipes: SavedGroceryRecipe[]): {
         parts.push(formatAmountHebrew(totalVal / 1000) + ' ליטר ' + bucket.singular);
       } else {
         const displayUnit =
-          totalVal === 1 && unitKey === 'כפות'
+          totalVal <= 1 && unitKey === 'כפות'
             ? 'כף'
-            : totalVal === 1 && unitKey === 'כפיות'
+            : totalVal <= 1 && unitKey === 'כפיות'
             ? 'כפית'
-            : totalVal === 1 && unitKey === 'כוסות'
+            : totalVal <= 1 && unitKey === 'כוסות'
             ? 'כוס'
-            : totalVal === 1 && unitKey === 'יחידות'
+            : totalVal <= 1 && unitKey === 'יחידות'
             ? 'יחידה'
+            : totalVal <= 1 && unitKey === 'חבילות'
+            ? 'חבילה'
+            : totalVal <= 1 && unitKey === 'קופסאות'
+            ? 'קופסה'
             : unitKey;
         parts.push(formatAmountHebrew(totalVal) + ' ' + displayUnit + ' ' + bucket.singular);
       }
