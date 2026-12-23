@@ -93,28 +93,28 @@ export default function SmartGroceryDrawer({
   return (
     <div
       dir="rtl"
-      className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[60] bg-black/60 flex items-end sm:items-center justify-center p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         className={
-          'w-full max-w-2xl max-h-[88vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden ' +
+          'w-full max-w-2xl max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh] rounded-[1.75rem] border-2 shadow-2xl flex flex-col overflow-hidden ' +
           (darkMode
-            ? 'bg-slate-900 border-slate-700 text-slate-100'
-            : 'bg-white border-stone-200 text-stone-900')
+            ? 'bg-[#12291f] border-[#2a9d8f]/70 text-[#f5eedd] shadow-[inset_0_0_0_3px_#12291f,inset_0_0_0_4px_rgba(232,162,180,0.5)]'
+            : 'bg-[#fdfaf1] border-[#14532d] text-[#173d2a] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4]')
         }
       >
         <div
           className={
-            'p-4 border-b flex items-center justify-between gap-3 ' +
+            'p-4 border-b flex items-start justify-between gap-3 ' +
             (darkMode ? 'border-slate-800 bg-slate-900' : 'border-stone-200 bg-amber-50/60')
           }
         >
-          <div>
-            <h2 className="font-bold text-base flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <h2 className="font-black text-base leading-snug flex flex-wrap items-center gap-x-2 gap-y-1.5">
               <span>🛒 רשימת קניות חכמה ומאוחדת</span>
-              <span className="px-2 py-0.5 text-xs rounded-full bg-amber-500 text-stone-950 font-bold">
+              <span className="px-2.5 py-1 text-[11px] leading-none whitespace-nowrap shrink-0 rounded-full bg-[#f4a7b9] text-[#5b1f30] font-extrabold border border-[#e8a2b4]">
                 {recipes.length} מתכונים
               </span>
             </h2>
@@ -127,7 +127,7 @@ export default function SmartGroceryDrawer({
             type="button"
             onClick={onClose}
             className={
-              'w-11 h-11 shrink-0 rounded-lg flex items-center justify-center font-bold cursor-pointer ' +
+              'w-11 h-11 shrink-0 rounded-xl border flex items-center justify-center font-bold cursor-pointer ' +
               (darkMode ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-stone-200 text-stone-600')
             }
           >

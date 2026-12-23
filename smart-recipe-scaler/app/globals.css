@@ -2,8 +2,19 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f7f0dd;
+  --foreground: #173d2a;
+  --brand-cream: #fdfaf1;
+  --brand-cream-2: #f7f0dd;
+  --brand-green: #14532d;
+  --brand-green-2: #1f7a5c;
+  --brand-pink: #e8a2b4;
+  --brand-pink-soft: #f6e8ec;
+  --brand-pink-deep: #b04a68;
+  --brand-turquoise: #2a9d8f;
+  --brand-turquoise-soft: #e2f2ef;
+  --brand-ink: #173d2a;
+  --brand-muted: #52705f;
 }
 
 @theme inline {
@@ -13,17 +24,148 @@
   --font-mono: var(--font-geist-mono);
 }
 
+/*
+ * ליטוש סבב 10 — מיפוי פלטות Tailwind הישנות לצבעי המותג בלבד.
+ * כך כל המסכים והרכיבים מקבלים שמנת/ירוק/ורוד/טורקיז אחידים,
+ * בלי לגעת בלוגיקה, בטקסטים, בניווט או בכפתורים.
+ */
+@theme {
+  --color-orange-50: #eef6ee;
+  --color-orange-100: #dcefe2;
+  --color-orange-200: #b9dcc8;
+  --color-orange-300: #8fc7aa;
+  --color-orange-400: #4da982;
+  --color-orange-500: #1f7a5c;
+  --color-orange-600: #17634b;
+  --color-orange-700: #14532d;
+  --color-orange-800: #0e3d21;
+  --color-orange-900: #0a2e19;
+  --color-orange-950: #071f11;
+
+  --color-amber-50: #fdf3f5;
+  --color-amber-100: #f6e8ec;
+  --color-amber-200: #f2dde4;
+  --color-amber-300: #e8a2b4;
+  --color-amber-400: #dd7f9c;
+  --color-amber-500: #c65d7b;
+  --color-amber-600: #b04a68;
+  --color-amber-700: #8e3a56;
+  --color-amber-800: #6f2c43;
+  --color-amber-900: #551f31;
+  --color-amber-950: #3d1422;
+
+  --color-indigo-50: #eef6ee;
+  --color-indigo-100: #dcefe2;
+  --color-indigo-200: #b9dcc8;
+  --color-indigo-300: #8fc7aa;
+  --color-indigo-400: #4da982;
+  --color-indigo-500: #1f7a5c;
+  --color-indigo-600: #14532d;
+  --color-indigo-700: #0e3d21;
+  --color-indigo-800: #0a2e19;
+  --color-indigo-900: #071f11;
+  --color-indigo-950: #04150b;
+
+  --color-violet-50: #e2f2ef;
+  --color-violet-100: #cdeeda;
+  --color-violet-200: #a8d8cf;
+  --color-violet-300: #7fc8bc;
+  --color-violet-400: #4db3a4;
+  --color-violet-500: #2a9d8f;
+  --color-violet-600: #238578;
+  --color-violet-700: #17685c;
+  --color-violet-800: #124f45;
+  --color-violet-900: #0d3a33;
+  --color-violet-950: #082622;
+
+  --color-sky-50: #eef8f6;
+  --color-sky-100: #e2f2ef;
+  --color-sky-200: #cdeeda;
+  --color-sky-300: #a8d8cf;
+  --color-sky-400: #7fc8bc;
+  --color-sky-500: #2a9d8f;
+  --color-sky-600: #238578;
+  --color-sky-700: #17685c;
+  --color-sky-800: #124f45;
+  --color-sky-900: #0d3a33;
+  --color-sky-950: #082622;
+
+  --color-rose-50: #fdf3f5;
+  --color-rose-100: #f6e8ec;
+  --color-rose-200: #f2dde4;
+  --color-rose-300: #e8a2b4;
+  --color-rose-400: #dd7f9c;
+  --color-rose-500: #c65d7b;
+  --color-rose-600: #b04a68;
+  --color-rose-700: #8e3a56;
+  --color-rose-800: #6f2c43;
+  --color-rose-900: #551f31;
+  --color-rose-950: #3d1422;
+
+  --color-slate-50: #f5eedd;
+  --color-slate-100: #eef3e6;
+  --color-slate-200: #dce8d8;
+  --color-slate-300: #cdeeda;
+  --color-slate-400: #a8c8b8;
+  --color-slate-500: #7fa892;
+  --color-slate-600: #3d6b55;
+  --color-slate-700: #2a5a44;
+  --color-slate-800: #1a3629;
+  --color-slate-900: #12291f;
+  --color-slate-950: #0d2118;
+
+  --color-stone-50: #fdfaf1;
+  --color-stone-100: #f7f0dd;
+  --color-stone-200: #eadfc6;
+  --color-stone-300: #d8c9a8;
+  --color-stone-400: #a99a7d;
+  --color-stone-500: #6f7f6d;
+  --color-stone-600: #52705f;
+  --color-stone-700: #385544;
+  --color-stone-800: #244434;
+  --color-stone-900: #173d2a;
+  --color-stone-950: #102b1e;
+
+  --color-emerald-50: #eef6ee;
+  --color-emerald-100: #dcefe2;
+  --color-emerald-200: #b9dcc8;
+  --color-emerald-300: #8fc7aa;
+  --color-emerald-400: #4da982;
+  --color-emerald-500: #1f7a5c;
+  --color-emerald-600: #17634b;
+  --color-emerald-700: #14532d;
+  --color-emerald-800: #0e3d21;
+  --color-emerald-900: #0a2e19;
+  --color-emerald-950: #071f11;
+
+  --color-teal-50: #eef8f6;
+  --color-teal-100: #e2f2ef;
+  --color-teal-200: #cdeeda;
+  --color-teal-300: #a8d8cf;
+  --color-teal-400: #7fc8bc;
+  --color-teal-500: #2a9d8f;
+  --color-teal-600: #238578;
+  --color-teal-700: #17685c;
+  --color-teal-800: #124f45;
+  --color-teal-900: #0d3a33;
+  --color-teal-950: #082622;
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --background: #0d2118;
+    --foreground: #f5eedd;
   }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family:
+    var(--font-geist-sans), "Segoe UI", "Noto Sans Hebrew", Arial, Helvetica,
+    sans-serif;
+  line-height: 1.55;
+  text-rendering: optimizeLegibility;
 }
 
 
@@ -276,3 +418,192 @@ button:disabled, [role='button'][aria-disabled='true'] {
   transform: none !important;
 }
 input::placeholder, textarea::placeholder { text-overflow: ellipsis; }
+
+/* === ליטוש סבב 10: נייר שמנת, ירוק/ורוד/טורקיז, מובייל תחילה === */
+::selection {
+  background: #f4a7b9;
+  color: #173d2a;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  letter-spacing: -0.018em;
+  line-height: 1.18;
+  text-wrap: balance;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+button,
+a,
+input,
+textarea,
+select,
+label {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  touch-action: manipulation;
+  transition:
+    transform 140ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    opacity 160ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled):hover {
+    filter: saturate(1.04);
+  }
+}
+
+button:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid rgba(42, 157, 143, 0.72);
+  outline-offset: 2px;
+}
+
+input,
+textarea,
+select {
+  accent-color: #1f7a5c;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: #2a9d8f;
+}
+
+textarea {
+  line-height: 1.75;
+}
+
+select {
+  min-height: 44px;
+}
+
+/* צל נייר עדין בלי blur כבד */
+.polish-paper {
+  box-shadow:
+    inset 0 0 0 5px #fdfaf1,
+    inset 0 0 0 6.5px #e8a2b4,
+    inset 0 0 0 11px #fdfaf1,
+    inset 0 0 0 12.5px #7fc8bc,
+    0 18px 42px -28px rgba(20, 83, 45, 0.55);
+}
+.dark .polish-paper {
+  box-shadow:
+    inset 0 0 0 5px #12291f,
+    inset 0 0 0 6.5px rgba(232, 162, 180, 0.75),
+    inset 0 0 0 11px #12291f,
+    inset 0 0 0 12.5px #2a9d8f,
+    0 18px 42px -28px rgba(0, 0, 0, 0.8);
+}
+@media print {
+  .polish-paper {
+    box-shadow:
+      inset 0 0 0 5px #fdfaf1,
+      inset 0 0 0 6.5px #e8a2b4,
+      inset 0 0 0 11px #fdfaf1,
+      inset 0 0 0 12.5px #7fc8bc !important;
+  }
+}
+
+/* מפריד נקודות ורוד/טורקיז כמו בעמוד המתכון */
+.polish-dots {
+  height: 10px;
+  background-image:
+    radial-gradient(circle, #e8a2b4 1.7px, transparent 1.8px),
+    radial-gradient(circle, #2a9d8f 1.4px, transparent 1.5px);
+  background-position:
+    center,
+    calc(50% + 14px) center;
+  background-size:
+    28px 10px,
+    28px 10px;
+  background-repeat: repeat-x;
+  opacity: 0.85;
+}
+
+/* כרטיסי בחירה גדולים: תחושת נייר ומגע רך */
+.polish-choice {
+  box-shadow:
+    inset 0 0 0 4px #fdfaf1,
+    inset 0 0 0 5.5px #e8a2b4,
+    0 14px 30px -24px rgba(20, 83, 45, 0.65);
+}
+.polish-choice:active {
+  transform: scale(0.985);
+}
+.dark .polish-choice {
+  box-shadow:
+    inset 0 0 0 4px #12291f,
+    inset 0 0 0 5.5px rgba(232, 162, 180, 0.75),
+    0 14px 30px -24px rgba(0, 0, 0, 0.85);
+}
+
+/* חלוניות נכנסות בעדינות, בלי להזיז תוכן ובלי תקיעות */
+@keyframes polish-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.fixed.inset-0 {
+  animation: polish-fade-in 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  button:not(:disabled):active,
+  .polish-choice:active {
+    transform: none;
+  }
+}
+
+/* גלילה בצבעי המותג */
+::-webkit-scrollbar-thumb {
+  background: rgba(42, 157, 143, 0.45);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(232, 162, 180, 0.75);
+}
+
+
+/* כותרות קצרות לא נשברות לאותיות בגלל balance/truncate */
+h1,
+h2,
+h3,
+h4 {
+  overflow-wrap: normal;
+}
+.truncate {
+  text-wrap: nowrap;
+}

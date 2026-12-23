@@ -81,7 +81,7 @@ function DotSeparator() {
 }
 
 const BOOK_FRAME =
-  'relative bg-[#fdfaf1] text-[#173d2a] border-2 border-[#14532d] shadow-[inset_0_0_0_5px_#fdfaf1,inset_0_0_0_6.5px_#e8a2b4,inset_0_0_0_11px_#fdfaf1,inset_0_0_0_12.5px_#7fc8bc]';
+  'polish-paper relative bg-[#fdfaf1] text-[#173d2a] border-2 border-[#14532d]';
 
 function recipeTags(rec: SavedRecipeItem): string[] {
   const tags: string[] = [];
@@ -900,14 +900,14 @@ export default function RecipeBookVault({
         <button
           type="button"
           onClick={() => setIsEditingRecipes((prev) => !prev)}
-          className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs shadow-xs cursor-pointer transition-all"
+          className="w-full sm:w-auto min-h-11 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#14532d] to-[#2a9d8f] hover:from-[#0e3d21] hover:to-[#238578] text-white font-extrabold text-sm shadow-md shadow-[#14532d]/20 ring-1 ring-[#e8a2b4]/70 cursor-pointer transition-all"
         >
           {isEditingRecipes ? '📚 לספר המתכונים' : '🍳 לעריכת המתכונים'}
         </button>
       </div>
 
       {isEditingRecipes && (
-      <section className={'p-4 sm:p-6 rounded-3xl shadow-sm border space-y-4 ' + surfaceClass}>
+      <section className={'p-4 sm:p-6 rounded-[1.75rem] shadow-sm border-2 space-y-4 ' + surfaceClass}>
         {/* כותרת וסרגל ייצוא ספר מתכונים מותאם לנייד וטאבלט */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
           <div>
@@ -985,7 +985,7 @@ export default function RecipeBookVault({
                 className={
                   'px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer text-center ' +
                   (allSelected
-                    ? 'bg-gradient-to-r from-amber-500 to-orange-500 border-amber-500 text-white shadow-xs'
+                    ? 'bg-gradient-to-r from-[#14532d] to-[#2a9d8f] border-amber-500 text-white shadow-xs'
                     : darkMode
                     ? 'bg-slate-900 border-slate-600 text-slate-200 hover:bg-slate-700'
                     : 'bg-white border-stone-300 text-stone-800 hover:bg-stone-100')
@@ -1002,7 +1002,7 @@ export default function RecipeBookVault({
                   'px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer text-center disabled:opacity-40 disabled:cursor-not-allowed ' +
                   (darkMode
                     ? 'bg-amber-950/70 border-amber-600/60 text-amber-300 hover:bg-amber-900/70'
-                    : 'bg-gradient-to-r from-amber-500 to-orange-500 border-amber-500 text-white shadow-xs hover:bg-amber-200/80')
+                    : 'bg-gradient-to-r from-[#14532d] to-[#2a9d8f] border-amber-500 text-white shadow-xs hover:bg-amber-200/80')
                 }
               >
                 ⭐ סמן בכוכב
@@ -1101,7 +1101,7 @@ export default function RecipeBookVault({
                     'px-4 py-2.5 rounded-xl text-xs font-extrabold text-white cursor-pointer ' +
                     (bulkConfirmAction === 'delete'
                       ? 'bg-red-600 hover:bg-red-500'
-                      : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600')
+                      : 'bg-gradient-to-r from-[#14532d] to-[#2a9d8f] hover:from-[#14532d] hover:to-[#2a9d8f]')
                   }
                 >
                   כן
@@ -1195,7 +1195,7 @@ export default function RecipeBookVault({
                   (showStarredCategory
                     ? darkMode
                       ? 'bg-amber-500/20 border-amber-400 text-amber-200 shadow-xs'
-                      : 'bg-gradient-to-r from-amber-500 to-orange-500 border-amber-500 text-white shadow-xs'
+                      : 'bg-gradient-to-r from-[#14532d] to-[#2a9d8f] border-amber-500 text-white shadow-xs'
                     : darkMode
                     ? 'bg-slate-800/70 border-slate-700 text-slate-400 hover:bg-slate-800'
                     : 'bg-stone-100 border-stone-300 text-stone-500 hover:bg-stone-200/70')
@@ -1553,7 +1553,7 @@ export default function RecipeBookVault({
                               <button
                                 type="button"
                                 onClick={() => onLoadRecipeToScaler(rec)}
-                                className="col-span-6 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-xs shadow-xs cursor-pointer transition-all"
+                                className="col-span-6 py-2 rounded-xl bg-gradient-to-r from-[#14532d] to-[#2a9d8f] hover:from-[#14532d] hover:to-[#2a9d8f] text-white font-extrabold text-xs shadow-xs cursor-pointer transition-all"
                               >
                                 🍳 השתמש במתכון
                               </button>
@@ -1798,7 +1798,7 @@ export default function RecipeBookVault({
                             <button
                               type="button"
                               onClick={() => onLoadRecipeToScaler(rec)}
-                              className="col-span-6 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-xs shadow-xs cursor-pointer transition-all"
+                              className="col-span-6 py-2 rounded-xl bg-gradient-to-r from-[#14532d] to-[#2a9d8f] hover:from-[#14532d] hover:to-[#2a9d8f] text-white font-extrabold text-xs shadow-xs cursor-pointer transition-all"
                             >
                               🍳 השתמש במתכון
                             </button>

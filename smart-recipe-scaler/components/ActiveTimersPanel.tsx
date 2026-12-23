@@ -94,12 +94,12 @@ export function ActiveTimersPanel({
         'rounded-2xl border p-4 shadow-md transition-all ' +
         (darkMode
           ? 'bg-slate-900 border-amber-500/40 text-slate-100'
-          : 'bg-gradient-to-l from-amber-50 via-orange-50/70 to-amber-50 border-amber-300 text-stone-900')
+          : 'bg-gradient-to-l from-[#fdfaf1] via-[#f6e8ec] to-[#e2f2ef] border-[#e8a2b4] text-[#173d2a]')
       }
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center text-sm shadow-sm">
+          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#14532d] to-[#2a9d8f] text-white flex items-center justify-center text-sm shadow-sm">
             ⏱️
           </span>
           <div>
@@ -119,7 +119,7 @@ export function ActiveTimersPanel({
             'px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer ' +
             (showCustomForm
               ? 'bg-stone-700 text-white'
-              : 'bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white')
+              : 'bg-gradient-to-r from-[#14532d] to-[#2a9d8f] hover:from-[#14532d] hover:to-[#2a9d8f] text-white')
           }
         >
           {showCustomForm ? '✕ סגור' : '➕ צור טיימר משלך'}
