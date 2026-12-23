@@ -387,10 +387,10 @@ function PaperCorner({ className = '', style }: { className?: string; style?: Re
 }
 function PaperCorners() {
   return (<>
-    <PaperCorner className="absolute top-3 right-3 w-20 sm:w-32 opacity-90" />
-    <PaperCorner className="absolute top-3 left-3 w-20 sm:w-32 opacity-90" style={{ transform: 'scaleX(-1)' }} />
-    <PaperCorner className="absolute bottom-3 right-3 w-20 sm:w-32 opacity-90" style={{ transform: 'scaleY(-1)' }} />
-    <PaperCorner className="absolute bottom-3 left-3 w-20 sm:w-32 opacity-90" style={{ transform: 'scale(-1,-1)' }} />
+    <PaperCorner className="absolute top-2 right-2 w-10 sm:w-32 opacity-60 sm:opacity-90" />
+    <PaperCorner className="absolute top-2 left-2 w-10 sm:w-32 opacity-60 sm:opacity-90" style={{ transform: 'scaleX(-1)' }} />
+    <PaperCorner className="absolute bottom-2 right-2 w-10 sm:w-32 opacity-60 sm:opacity-90" style={{ transform: 'scaleY(-1)' }} />
+    <PaperCorner className="absolute bottom-2 left-2 w-10 sm:w-32 opacity-60 sm:opacity-90" style={{ transform: 'scale(-1,-1)' }} />
   </>);
 }
 function LeafMark({ className = 'w-8' }: { className?: string }) {
@@ -494,6 +494,28 @@ export default function Home() {
   // המרת יחידות גלובלית ולכל שורה
   const [globalUnit, setGlobalUnit] = useState<ConversionUnit>('original');
   const [lineUnits, setLineUnits] = useState<Record<number, ConversionUnit>>({});
+
+  // איפוס התאמות מתכון: מתכון חדש מתחיל תמיד x1 וביחידות מקוריות,
+  // בלי שמצב של מתכון קודם (מכפיל/גרמים/המרות) ידלוף אליו.
+  const resetRecipeAdjustments = () => {
+    setScaleFactor(1);
+    setCustomScale('1');
+    setCustomScaleError('');
+    setConvertToGrams(false);
+    setGlobalUnit('original');
+    setLineUnits({});
+    setCheckedItems({});
+    setCheckedEquipment({});
+  };
+  // "אפס הכל" אמיתי: מכפיל + כל ההמרות וההעדפות בחלונית
+  const resetAllAdjustments = () => {
+    resetRecipeAdjustments();
+    setDietMode('none');
+    setMeasureSystem('metric');
+    setTempUnit('C');
+    setShowAirFryer(false);
+    setTargetServings(originalServings);
+  };
 
   // טיימרים
   const [activeTimers, setActiveTimers] = useState<ActiveTimerItem[]>([]);
@@ -925,14 +947,13 @@ export default function Home() {
       setUnifiedRecipeText(unified);
     }
 
-    setCheckedEquipment({});
-    setCheckedItems({});
-    setLineUnits({});
-    setGlobalUnit('original');
-    // ייבוא חדש תמיד נפתח ב-x1
-    setScaleFactor(1);
-    setCustomScale('1');
-    setCustomScaleError('');
+    if (isOrganize) {
+      setCheckedEquipment({});
+      setCheckedItems({});
+    } else {
+      // ייבוא/מתכון חדש תמיד נפתח ב-x1 וביחידות מקוריות (גם גרמים מתאפס)
+      resetRecipeAdjustments();
+    }
     // מנות: מהייבוא, או מהטקסט עצמו ("4 מנות" בהדבקה לא נעלם)
     const servingsFromText =
       detectedServings && Number.isFinite(detectedServings) && detectedServings > 0
@@ -1233,29 +1254,35 @@ export default function Home() {
           displayText: headingTitle,
           effectiveUnit: 'original' as ConversionUnit,
           finalDisplayText: headingTitle,
+          showCountUnit: false,
           isGroupHeading: true,
         };
       }
       const scaled = parseAndScaleLine(line, scaleFactor, dietMode, convertToGrams, measureSystem);
       const targetUnit: ConversionUnit = lineUnits[idx] || globalUnit;
       let finalDisplay = scaled.displayText;
+      let unitConverted = false;
 
       if (targetUnit !== 'original') {
         const convRes = convertIngredientLine(scaled.displayText, targetUnit) as unknown;
         if (typeof convRes === 'string') {
           finalDisplay = convRes;
+          unitConverted = convRes !== scaled.displayText;
         } else if (convRes && typeof convRes === 'object') {
           const obj = convRes as Record<string, unknown>;
           const candidate = obj.convertedText || obj.text || obj.convertedText || obj.converted || obj.displayText;
           if (typeof candidate === 'string' && candidate.trim()) {
             finalDisplay = candidate;
           }
+          unitConverted = obj.isConverted === true;
         }
       }
 
       return {
         ...scaled,
         effectiveUnit: targetUnit,
+        // בורר מציג יחידה בפועל: ספירה שלא הומרה = "יחידות", לא "גרם"
+        showCountUnit: targetUnit !== 'original' && !unitConverted && scaled.scaledAmount !== null && !/^(?:כוסות?|כפות?|כפיות?|גרם|גרמים|קילו|ק"ג|מ"ל|מל|ליטר|cups?|tbsp|tablespoons?|tsp|teaspoons?|grams?|g|kg|ml|liters?|l|oz|ounces?|lbs?|pounds?)$/i.test(scaled.unit || ''),
         finalDisplayText: finalDisplay,
         isGroupHeading: false,
       };
@@ -1530,6 +1557,11 @@ export default function Home() {
 
   // מעבר מבוקר למצב בישול / יציאה ממצב בישול עם שאלת אישור אם יש טיימרים רצים
   const handleToggleCookingMode = () => {
+    // שמירת מיקום גלילה: כניסה/יציאה ממצב בישול לא קופצת למיקום קודם
+    const keepScroll = () => {
+      const y = typeof window !== 'undefined' ? window.scrollY : 0;
+      requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo({ top: y })));
+    };
     if (cookingMode) {
       const runningTimers = activeTimers.filter((t) => t.isRunning && t.remainingSeconds > 0);
       if (runningTimers.length > 0) {
@@ -1540,14 +1572,16 @@ export default function Home() {
             countLabel(runningTimers.length, 'טיימר פעיל אחד שרץ', 'טיימרים פעילים שרצים') +
             '. ביציאה ממצב בישול לוח הטיימרים יוסתר (הספירה תמשיך ברקע). לצאת ממצב בישול?',
           confirmLabel: 'כן, צא ממצב בישול',
-          onConfirm: () => setCookingMode(false),
+          onConfirm: () => { setCookingMode(false); keepScroll(); },
         });
         return;
       }
       setCookingMode(false);
+      keepScroll();
     } else {
       setActiveExtractor('none');
       setCookingMode(true);
+      keepScroll();
     }
   };
 
@@ -1588,14 +1622,8 @@ export default function Home() {
         setRecipeName('');
         setUnifiedRecipeText('');
         setLastSavedSignature('||');
-        setCheckedItems({});
-        setCheckedEquipment({});
-        setLineUnits({});
-        setGlobalUnit('original');
+        resetAllAdjustments();
         setImportMeta({});
-        setScaleFactor(1);
-        setCustomScale('1');
-        setCustomScaleError('');
         clearEditorDraft();
         setExtractFeedback(null);
         setSaveValidationError(null);
@@ -1606,6 +1634,20 @@ export default function Home() {
 
   // מצב חלונית קופצת לשמירת מתכון בספר המתכונים
   const [isSaveBookModalOpen, setIsSaveBookModalOpen] = useState<boolean>(false);
+
+  // פאנל המרות ועוד / שמירה: נעילת גלילת רקע שמשתחררת תמיד + סגירה ב-Escape.
+  // בלי זה גלילת מגע בתוך הפאנל גוררת את הדף מאחור והפאנל נראה תקוע בטלפון.
+  useEffect(() => {
+    if (!isCookSettingsOpen && !isSaveBookModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setIsCookSettingsOpen(false); setIsSaveBookModalOpen(false); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => { document.body.style.overflow = prevOverflow; window.removeEventListener('keydown', onKey); };
+  }, [isCookSettingsOpen, isSaveBookModalOpen]);
+
   const [saveModalTitle, setSaveModalTitle] = useState<string>('');
   const [saveModalCategory, setSaveModalCategory] = useState<string>('קינוחים');
   const [saveModalCustomCategory, setSaveModalCustomCategory] = useState<string>('');
@@ -1778,6 +1820,9 @@ export default function Home() {
     setCustomScale(String(ratio > 0 ? ratio : 1));
     setDietMode(item.dietMode || 'none');
     setConvertToGrams(!!item.convertToGrams);
+    setGlobalUnit('original');
+    setLineUnits({});
+    setCustomScaleError('');
     setCheckedItems({});
     setCheckedEquipment({});
     setSaveValidationError(null);
@@ -1811,7 +1856,13 @@ export default function Home() {
       title,
       ingredients: parsedIngredients.map((i) => i.finalDisplayText),
     };
-    persistGroceryRecipes([newEntry, ...groceryRecipes]);
+    const signature = title + '|' + newEntry.ingredients.join('|');
+    const alreadyAdded = groceryRecipes.some(
+      (r) => r.title + '|' + r.ingredients.join('|') === signature
+    );
+    if (!alreadyAdded) {
+      persistGroceryRecipes([newEntry, ...groceryRecipes]);
+    }
     setIsGroceryOpen(true);
   };
 
@@ -2034,7 +2085,7 @@ export default function Home() {
           <section dir="rtl" className={PAPER_FRAME + ' my-4 sm:my-6 px-5 py-14 sm:px-12 sm:py-24 text-center'}>
             <PaperCorners />
             <div className="relative max-w-xl mx-auto space-y-10 sm:space-y-12">
-              <h2 className="text-[clamp(1.9rem,9vw,3rem)] font-black tracking-tight text-[#14532d] break-words">מה תרצה לעשות?</h2>
+              <h2 className="relative z-10 text-[clamp(1.9rem,9vw,3rem)] font-black tracking-tight text-[#14532d] px-10 sm:px-0 break-words">מה תרצה לעשות?</h2>
               <div className="space-y-5 sm:space-y-7">
                 <button
                   type="button"
@@ -2051,6 +2102,11 @@ export default function Home() {
                       : countRecipesInBook(savedRecipes) === 1
                       ? 'מתכון אחד בספר'
                       : countRecipesInBook(savedRecipes) + ' מתכונים בספר'}
+                    {bookCountReady && savedRecipes.length > countRecipesInBook(savedRecipes) && (
+                      <span className="block mt-1 text-[11px] font-semibold text-[#14532d]/60">
+                        {'בניהול: ' + savedRecipes.length + ' עותקים, כולל כפילויות'}
+                      </span>
+                    )}
                   </span>
                 </button>
                 <button
@@ -2069,7 +2125,7 @@ export default function Home() {
 
         {/* מסך הזנת מתכון חדש — תמונה 2 */}
         {appScreen === 'new' && (
-          <section dir="rtl" className={PAPER_FRAME + ' my-4 sm:my-6 px-5 py-12 sm:px-12 sm:py-20 text-center'}>
+          <section dir="rtl" className={PAPER_FRAME + ' my-4 sm:my-6 px-5 pt-16 pb-12 sm:px-12 sm:py-20 text-center'}>
             <PaperCorners />
             <div className="relative max-w-xl mx-auto space-y-10 sm:space-y-12">
               <div className="relative">
@@ -2081,7 +2137,7 @@ export default function Home() {
                 >
                   ›
                 </button>
-                <h2 className="text-[clamp(1.7rem,8vw,2.25rem)] font-black tracking-tight text-[#14532d] px-12 break-words">הזנת מתכון חדש</h2>
+                <h2 className="relative z-10 text-[clamp(1.55rem,7.5vw,2.25rem)] font-black tracking-tight text-[#14532d] px-14 break-words">הזנת מתכון חדש</h2>
               </div>
               <div className="space-y-5 sm:space-y-7">
                 <button
@@ -2511,7 +2567,7 @@ export default function Home() {
                     title={recipeName}
                     onChange={(e) => setRecipeName(e.target.value.replace(/\n/g, ' '))}
                     placeholder="הקלד את שם המתכון..."
-                    className={'w-full px-3.5 py-2.5 rounded-xl border-2 text-center text-[clamp(0.875rem,4vw,1rem)] font-bold resize-none break-words ' + (darkMode ? 'bg-slate-800/85 border-[#2a9d8f]/60 text-slate-100 placeholder-slate-400 focus:outline-none focus:border-[#e8a2b4]' : 'bg-[#fdfaf1] border-[#14532d]/70 text-[#173d2a] placeholder-[#14532d]/40 focus:outline-none focus:border-[#2a9d8f]')}
+                    className={'w-full px-3.5 py-3 rounded-xl border-2 text-center text-[clamp(0.875rem,4vw,1rem)] leading-snug font-bold resize-none break-words overflow-y-auto ' + (darkMode ? 'bg-slate-800/85 border-[#2a9d8f]/60 text-slate-100 placeholder-slate-400 focus:outline-none focus:border-[#e8a2b4]' : 'bg-[#fdfaf1] border-[#14532d]/70 text-[#173d2a] placeholder-[#14532d]/40 focus:outline-none focus:border-[#2a9d8f]')}
                   />
                 </div>
 
@@ -2521,7 +2577,7 @@ export default function Home() {
                   </label>
                   <textarea
                     rows={deviceType === 'mobile' ? (mobilePane === 'both' ? 6 : 11) : 16}
-                    dir={isEnglishDominant(unifiedRecipeText) ? 'ltr' : 'rtl'}
+                    dir="auto"
                     value={unifiedRecipeText}
                     onPaste={(e) => {
                       const pasted = e.clipboardData.getData('text');
@@ -2533,13 +2589,7 @@ export default function Home() {
                         // הדבקת מתכון חדש: כלים/סימונים/מטא מתאפסים, מנות נשמרות
                         const pastedTitle = cleanDetectedRecipeTitle(parseRecipeAndNotes(pasted).title || '');
                         setRecipeName(pastedTitle);
-                        setCheckedEquipment({});
-                        setCheckedItems({});
-                        setLineUnits({});
-                        setGlobalUnit('original');
-                        setScaleFactor(1);
-                        setCustomScale('1');
-                        setCustomScaleError('');
+                        resetRecipeAdjustments();
                         const serv = parseServingsFromText(pasted);
                         if (serv) {
                           setOriginalServings(serv);
@@ -2551,7 +2601,7 @@ export default function Home() {
                     onChange={(e) => setUnifiedRecipeText(e.target.value)}
                     placeholder="התחל לכתוב או להדביק כאן את המתכון שלך...&#10;&#10;המערכת תפריד אוטומטית מצרכים, כלים נדרשים, הכנות מראש, שלבי הכנה והערות."
                     className={
-                      'w-full p-3.5 rounded-xl border text-xs sm:text-sm leading-relaxed ' +
+                      'w-full px-3.5 pt-4 pb-3.5 rounded-xl border text-xs sm:text-sm leading-loose ' +
                       (isEnglishDominant(unifiedRecipeText) ? 'text-left ' : 'text-right ') +
                       inputClass
                     }
@@ -2671,7 +2721,7 @@ export default function Home() {
                         onChange={(e) => setRecipeName(e.target.value.replace(/\n/g, ' '))}
                         placeholder="הוסף שם למתכון..."
                         className={
-                          'flex-1 min-w-[130px] px-3.5 py-2 rounded-xl border-2 text-[clamp(0.95rem,4.5vw,1rem)] font-black text-center resize-none break-words ' +
+                          'flex-1 min-w-[130px] px-3.5 py-3 rounded-xl border-2 text-[clamp(0.95rem,4.5vw,1rem)] leading-snug font-black text-center resize-none break-words overflow-y-auto ' +
                           (darkMode
                             ? 'bg-slate-800 border-[#2a9d8f]/70 text-emerald-50 shadow-[inset_0_0_0_3px_rgba(18,41,31,1),inset_0_0_0_4px_rgba(232,162,180,0.5)]'
                             : 'bg-[#fdfaf1] border-[#14532d] text-[#14532d] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4]')
@@ -2808,10 +2858,9 @@ export default function Home() {
                                       (isChecked ? 'line-through' : '')
                                     }
                                   >
-                                    <span
-                                      dir={isEnglishDominant(item.finalDisplayText) ? 'ltr' : undefined}
-                                      className={isEnglishDominant(item.finalDisplayText) ? 'text-left [unicode-bidi:isolate]' : undefined}
-                                    >{renderWithFractions(item.finalDisplayText)}</span>
+                                    <span dir="auto" className="min-w-0 break-words text-start [unicode-bidi:plaintext]">
+                                      {renderWithFractions(item.finalDisplayText)}
+                                    </span>
                                     {item.isOptional && (
                                       <span
                                         className={
@@ -2848,6 +2897,7 @@ export default function Home() {
                               setLineUnits((prev) => ({ ...prev, [idx]: u }))
                             }
                             darkMode={darkMode}
+                            showCountUnit={Boolean((item as { showCountUnit?: boolean }).showCountUnit)}
                           />
                         )}
                               </div>
@@ -2889,7 +2939,7 @@ export default function Home() {
                               type="button"
                               onClick={() => setCheckedEquipment((p) => ({ ...p, [key]: !p[key] }))}
                               className={
-                                'px-3 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer ' +
+                                'max-w-full whitespace-normal break-words text-start leading-relaxed px-3 py-1.5 min-h-11 rounded-2xl text-xs font-bold border transition-all cursor-pointer ' +
                                 (done
                                   ? 'line-through opacity-50 ' + inputClass
                                   : darkMode
@@ -2898,7 +2948,7 @@ export default function Home() {
                               }
                             >
                               {done ? '✓ ' : ''}
-                              <span dir="auto">{eq}</span>
+                              <span dir="auto" className="break-words [unicode-bidi:plaintext]">{eq}</span>
                             </button>
                           );
                         })}
@@ -2953,11 +3003,10 @@ export default function Home() {
                                   {entry.stepNumber}.
                                 </span>
                                 <p
-                                  dir={isEnglishDominant(entry.text) ? 'ltr' : undefined}
+                                  dir="auto"
                                   className={
                                     (cookingMode || deviceType === 'mobile' ? 'text-sm sm:text-base ' : 'text-xs sm:text-sm ') +
-                                    'leading-relaxed break-words min-w-0 flex-1 ' +
-                                    (isEnglishDominant(entry.text) ? 'text-left [unicode-bidi:isolate] ' : '') +
+                                    'leading-relaxed break-words min-w-0 flex-1 text-start [unicode-bidi:plaintext] ' +
                                     (isChecked ? 'line-through' : '')
                                   }
                                 >
@@ -3158,7 +3207,7 @@ export default function Home() {
                       <div className="text-xs font-extrabold">💡 הערות וטיפים</div>
                       <ul className="list-disc list-inside text-xs space-y-0.5">
                         {notesList.map((n, i) => (
-                          <li key={i} dir="auto" className="[overflow-wrap:anywhere]">
+                          <li key={i} dir="auto" className="break-words text-start [unicode-bidi:plaintext] [overflow-wrap:anywhere]">
                             {renderNoteText(n)}
                           </li>
                         ))}
@@ -3181,6 +3230,9 @@ export default function Home() {
         onClose={() => setIsGroceryOpen(false)}
         darkMode={darkMode}
         recipes={groceryRecipes}
+        currentRecipeTitle={recipeName.trim() || liveParsed.title || ''}
+        currentRecipeIngredientCount={parsedIngredients.filter((i) => !i.isGroupHeading).length}
+        onAddCurrentRecipe={hasRecipeContent ? handleAddCurrentToGrocery : undefined}
         onRemoveRecipe={(id) => {
           const target = groceryRecipes.find((r) => r.id === id);
           askConfirm({
@@ -3335,7 +3387,7 @@ export default function Home() {
           <nav
             dir="rtl"
             aria-label="פעולות מתכון"
-            className="fixed bottom-0 inset-x-0 z-40 border-t-2 border-[#14532d]/70 bg-[#fdfaf1]/95 backdrop-blur px-2 pt-2.5 bottom-bar-safe sm:px-4 sm:pt-3 shadow-[0_-6px_24px_rgba(20,83,45,0.14)]"
+            className="fixed bottom-0 inset-x-0 z-40 border-t-2 border-[#14532d]/70 bg-[#fdfaf1]/98 px-2 pt-2.5 bottom-bar-safe sm:px-4 sm:pt-3 shadow-[0_-6px_24px_rgba(20,83,45,0.14)]"
           >
             <div className="max-w-5xl mx-auto grid grid-cols-2 sm:flex items-stretch gap-1.5 sm:gap-3">
               <button
@@ -3349,7 +3401,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => setIsGroceryOpen(true)}
-                className="flex-1 min-w-0 min-h-11 px-2 py-2.5 sm:px-3 sm:py-3 rounded-full bg-[#f4a7b9] hover:bg-[#ef93aa] text-[#5b1f30] font-extrabold text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight"
+                className={"flex-1 min-w-0 min-h-11 px-2 py-2.5 sm:px-3 sm:py-3 rounded-full font-extrabold " + (darkMode ? "bg-[#8e3a56] hover:bg-[#a34463] text-[#ffe9f0] border border-[#e8a2b4]/60 " : "bg-[#f4a7b9] hover:bg-[#ef93aa] text-[#5b1f30] ") + " text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight"}
               >
                 🛒 רשימת קניות{groceryRecipes.length > 0 ? ' (' + groceryRecipes.length + ')' : ''}
               </button>
@@ -3384,19 +3436,19 @@ export default function Home() {
             <div
               dir="rtl"
               onClick={() => setIsCookSettingsOpen(false)}
-              className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-2.5 pb-24 sm:p-4 sm:pb-24"
+              className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:p-4"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
                 className={
-                  'w-full max-w-2xl max-h-[88vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border shadow-2xl space-y-4 ' +
+                  'w-full max-w-2xl max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh] overflow-y-auto overscroll-contain [touch-action:pan-y] [-webkit-overflow-scrolling:touch] p-4 sm:p-6 rounded-3xl border shadow-2xl space-y-4 ' +
                   (darkMode
                     ? 'bg-slate-900 border-slate-700 text-slate-100'
                     : 'bg-white border-stone-200 text-stone-900')
                 }
               >
                 {/* כותרת חלונית ההגדרות המרחפת */}
-                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-stone-500/15">
+                <div className={'sticky -top-4 sm:-top-6 z-10 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-4 sm:pt-6 -mt-4 sm:-mt-6 flex items-center justify-between gap-2 pb-2.5 border-b border-stone-500/15 ' + (darkMode ? 'bg-slate-900' : 'bg-white')}>
                   <div className="flex items-center gap-2">
                     <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-white flex items-center justify-center text-base shadow-xs">
                       ⚙️
@@ -3412,14 +3464,7 @@ export default function Home() {
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => {
-                        applyCookScaleMultiplier(1);
-                        setDietMode('none');
-                        setMeasureSystem('metric');
-                        setConvertToGrams(false);
-                        setTempUnit('C');
-                        setShowAirFryer(false);
-                      }}
+                      onClick={resetAllAdjustments}
                       className={
                         'px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer whitespace-nowrap shrink-0 min-h-11 ' +
                         (darkMode
@@ -3489,6 +3534,11 @@ export default function Home() {
                         ⚖️
                       </span>
                       <span className="text-xs font-black">מכפיל כמויות</span>
+                      {scaleFactor !== 1 && (
+                        <button type="button" onClick={() => applyCookScaleMultiplier(1)} className={'ms-auto px-2.5 min-h-11 rounded-lg text-[11px] font-bold border cursor-pointer ' + (darkMode ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-white border-stone-300 text-stone-700')}>
+                          אפס מכפיל
+                        </button>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -3683,13 +3733,13 @@ export default function Home() {
             <div
               dir="rtl"
               onClick={() => setIsSaveBookModalOpen(false)}
-              className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-2.5 sm:p-4"
+              className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:p-4"
             >
               <form
                 onSubmit={handleSubmitSaveBookModal}
                 onClick={(e) => e.stopPropagation()}
                 className={
-                  'w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border shadow-2xl space-y-4 ' +
+                  'w-full max-w-lg max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh] overflow-y-auto overscroll-contain [touch-action:pan-y] [-webkit-overflow-scrolling:touch] p-4 sm:p-6 rounded-3xl border shadow-2xl space-y-4 ' +
                   (darkMode
                     ? 'bg-slate-900 border-slate-700 text-slate-100'
                     : 'bg-white border-stone-200 text-stone-900')

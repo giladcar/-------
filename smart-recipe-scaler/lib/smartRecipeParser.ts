@@ -33,6 +33,7 @@ const NOTE_PATTERNS: RegExp[] = [
   /(?:אפשר\s+לעשות\s+את\s+זה|אפשר\s+להוסיף|ניתן\s+להוסיף|אפשר\s+גם|אפשר\s+בלי|אפשר\s+עם)/i,
   /(?:לא\s+צריכים?\s+להיות|אין\s+צורך\s+ב)/i,
   /(?:רק\s*לוודא|חשוב\s+לוודא|שימו\s+לב\s+ש|להיזהר\s+לא|שהוא\s+לא\s+מתייבש|שלא\s+יתייבש|שלא\s+יישרף)/i,
+  /(?:מומלץ\s+להגיש|אפשר\s+להגיש|ניתן\s+להגיש|נשמר(?:ת|ים|ות)?\s+(?:במקרר|במקפיא|בקופסה)|מחזיק\s+מעמד)/i,
 ];
 
 const STOP_CLAUSE_RE =
@@ -45,7 +46,25 @@ const NUMBER_WORDS =
   '(?:-?\\d+(?:[.,]\\d+)?\\s+(?:וחצי|and\\s+a\\s+half)|(?:אחד|אחת|שניים|שתיים|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר)\\s+וחצי|(?:one|two|three|four|five|six|seven|eight|nine|ten)\\s+and\\s+a\\s+half|-?\\d+\\s*[½⅓⅔¼¾⅛]|-?\\d+(?:[.,/]\\d+)?|[½⅓⅔¼¾⅛]|אחד\\s+וחצי|אחת\\s+וחצי|חצי|רבע|שליש|שלושת\\s+רבעי|שלושה\\s+רבעים|שני\\s+שלישים|שני\\s+שליש|אחד|אחת|שניים|שתיים|שני|שתי|שלוש|שלושה|ארבע|ארבעה|חמש|חמישה|שש|שישה|שבע|שבעה|שמונה|תשע|תשעה|עשר|עשרה|half|quarter|third|one|two|three|four|five|six|seven|eight|nine|ten)';
 
 const STANDALONE_EQUIPMENT_RE =
-  /^(?:(?:תנור|קיסם|סכין|סכינים|רשת(?:\s+(?:צינון|קירור|אפייה))?|תבנית|סיר|מחבת|קערה|קערת|מטרפה|לקקן|מערוך|פומפייה|מסננת|קרש\s+חיתוך|מיקסר|בלנדר|מעבד\s+מזון|נייר\s+אפייה|נייר\s+סופג|רדיד\s+אלומיניום)(?:\s+[א-ת0-9*xX×"'-]+){0,5}|\d{2}\s*[*xX×]\s*\d{2}(?:\s*ס"מ)?)$/i;
+  /^(?:(?:תנור|קיסם|קיסמים|סכין|סכינים|רשת(?:\s+(?:צינון|קירור|אפייה))?|תבנית|תבניות|סיר|סירים|מחבת|מחבתות|קערה|קערות|קערת|מטרפה|מטרפות|לקקן|מרית|כף\s+עץ|מערוך|פומפייה|מסננת|קרש\s+חיתוך|מיקסר|בלנדר|מעבד\s+מזון|נייר\s+אפייה|נייר\s+סופג|רדיד\s+אלומיניום|baking\s+(?:pan|dish|sheet|tray)s?|frying\s+pan|skillet|bowl|whisk|spatula|rolling\s+pin)(?:\s+[א-ת0-9*xX×"'-]+){0,5}|\d{2}\s*[*xX×]\s*\d{2}(?:\s*ס"מ)?)$/i;
+
+export function normalizeNumberSpacing(text: string): string {
+  return text
+    .replace(/([0-9½⅓⅔¼¾⅛])([א-ת])/g, '$1 $2')
+    .replace(/([א-ת])([0-9])/g, '$1 $2')
+    .replace(/([½⅓⅔¼¾⅛])([A-Za-z])/g, '$1 $2');
+}
+
+function normalizeDupKey(line: string): string {
+  return line
+    .replace(/^#{1,6}\s*/, '')
+    .replace(/^[^\p{L}\p{N}]+/u, '')
+    .replace(/^(?:מתכון\s+ל|הערה|הערות|טיפ|טיפים)\s*[:\-–]?\s*/i, '')
+    .replace(/["'״׳.,:;!?()\[\]]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
 
 export function extractRecipeYield(rawText: string): string {
   const lines = rawText
@@ -196,7 +215,7 @@ function isEquipmentSpecLine(line: string): boolean {
   const startsWithTool = new RegExp(
     '^(?:' +
       NUMBER_WORDS +
-      '\\s+)?(?:תנור|קיסם|סכין|סכינים|רשת|תבנית|תבניות|סיר|סירים|מחבת|מחבתות|קערה|קערות|קערת|מטרפה|בלון\\s+הקצפה|לקקן|מערוך|פומפייה|מסננת|קרש\\s+חיתוך|מיקסר|בלנדר|מעבד\\s+מזון|נייר\\s+אפייה|נייר\\s+סופג|רדיד\\s+אלומיניום)\\b',
+      '\\s+)?(?:תנור|קיסם|סכין|סכינים|רשת|תבנית|תבניות|סיר|סירים|מחבת|מחבתות|קערה|קערות|קערת|מטרפה|בלון\\s+הקצפה|לקקן|מערוך|פומפייה|מסננת|קרש\\s+חיתוך|מיקסר|בלנדר|מעבד\\s+מזון|נייר\\s+אפייה|נייר\\s+סופג|רדיד\\s+אלומיניום|מרית|כף\\s+עץ)(?![א-ת])',
     'i'
   ).test(clean);
 
@@ -549,8 +568,12 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
 
   let activeCustomSection: 'none' | 'equipment' | 'notes' = 'none';
   const mainSectionHeaderRe = /^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|אופן ההכנה|אופן הכנה|הכנה|שלבי ההכנה|שלבי הכנה|הוראות הכנה|ingredients?|instructions?|directions?|steps?|method)\s*:?\s*$/i;
-  const equipHeaderRe = /^(?:כלים|ציוד|כלים וציוד|equipment|tools)\s*:?\s*$/i;
-  const notesHeaderRe = /^(?:הערות|טיפים|המלצות|notes?|tips?)\s*:?\s*$/i;
+  const equipHeaderRe = /^[^\p{L}#]*(?:#{1,6}\s*)?(?:כלים|ציוד|אביזרים)(?:\s+ו?ציוד)?(?:\s+נדרש(?:ים)?)?\s*:?\s*$/iu;
+  // כותרת מקטע הערות בכל הניסוחים: "הערות וטיפים", "💡 הערות", "### Notes & Tips"
+  const notesHeaderRe =
+    /^[^\p{L}#]*(?:#{1,6}\s*)?(?:הערות\s*(?:ו|&|and)?\s*טיפים|טיפים\s*(?:ו|&|and)?\s*הערות|הערות(?:\s+(?:חשובות|נוספות|של\s+השף|למתכון))?|טיפים|הערה|טיפ|המלצות|שימו\s+לב|חשוב\s+לדעת|הערת\s+שף|notes?\s*(?:&|and)?\s*tips?|tips?\s*(?:&|and)?\s*notes?|notes?|tips?)\s*:?\s*$/iu;
+  const inlineNotesRe =
+    /^[^\p{L}#]*(?:#{1,6}\s*)?(הערות\s*(?:ו|&|and)?\s*טיפים|טיפים\s*(?:ו|&|and)?\s*הערות|הערות(?:\s+(?:חשובות|נוספות|של\s+השף|למתכון))?|טיפים|המלצות|שימו\s+לב|חשוב\s+לדעת|הערת\s+שף|notes?\s*(?:&|and)?\s*tips?|tips?\s*(?:&|and)?\s*notes?|notes|tips)\s*[:\-–]\s*(.+)$/iu;
 
   for (const line of rawLines) {
     const cleanNoBullet = cleanRecipeLinePrefix(line).trim();
@@ -561,7 +584,7 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
       continue;
     }
     const inlineEquip = cleanNoBullet.match(
-      /^(?:כלים|ציוד|כלים וציוד|equipment|tools)\s*[:\-]\s*(.+)$/i
+      /^[^\p{L}#]*(?:#{1,6}\s*)?(?:כלים|ציוד|אביזרים)(?:\s+ו?ציוד)?(?:\s+נדרש(?:ים)?)?\s*[:\-–—]\s*(.+)$/iu
     );
     if (inlineEquip) {
       for (const tool of inlineEquip[1]
@@ -573,6 +596,14 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
       continue;
     }
     if (notesHeaderRe.test(cleanNoBullet)) {
+      activeCustomSection = 'notes';
+      continue;
+    }
+    const inlineNotes = cleanNoBullet.match(inlineNotesRe);
+    if (inlineNotes) {
+      const noteText = inlineNotes[2].trim();
+      if (noteText && !explicitNotes.includes(noteText)) explicitNotes.push(noteText);
+      // כותרת מקטע ברבים: גם השורות הבאות הן הערות, לא שלבים
       activeCustomSection = 'notes';
       continue;
     }
@@ -632,7 +663,7 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   const standaloneTools: string[] = [...explicitEquipment];
   ingredients = ingredients.filter((ing) => {
     if (ing.startsWith('### ')) return true;
-    const cleanIng = cleanRecipeLinePrefix(ing).trim();
+    const cleanIng = cleanRecipeLinePrefix(ing).replace(/^[^\p{L}\p{N}]+/u, '').trim();
     if (STANDALONE_EQUIPMENT_RE.test(cleanIng) || isEquipmentSpecLine(cleanIng)) {
       const formattedTool = /^\d{2}\s*[*xX×]\s*\d{2}/.test(cleanIng) ? 'תבנית ' + cleanIng : cleanIng;
       if (!standaloneTools.includes(formattedTool)) standaloneTools.push(formattedTool);
@@ -664,11 +695,31 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   }
 
   const cleanedSteps: string[] = [];
+  let inNotesSection = false;
   for (const rawStepLine of steps) {
     const cleanStepParagraph = cleanRecipeLinePrefix(
       rawStepLine.replace(/^\d+[.)](?!\d)\s+/, '')
     ).trim();
     if (!cleanStepParagraph || SOCIAL_FLUFF_RE.test(cleanStepParagraph)) continue;
+
+    // כותרת הערות/טיפים בתוך השלבים (ייבוא/AI): מכאן והלאה הכול הערות,
+    // בלי כותרת שלב כפולה ובלי להפוך את תוכן ההערות לשלבים
+    if (notesHeaderRe.test(cleanStepParagraph)) {
+      inNotesSection = true;
+      continue;
+    }
+    const inlineStepNotes = cleanStepParagraph.match(inlineNotesRe);
+    if (inlineStepNotes) {
+      const noteText = inlineStepNotes[2].trim();
+      if (noteText && !notes.includes(noteText)) notes.push(noteText);
+      inNotesSection = true;
+      continue;
+    }
+    if (inNotesSection) {
+      const noteText = cleanStepParagraph.replace(/^#{1,6}\s*/, '').trim();
+      if (noteText && !notes.includes(noteText)) notes.push(noteText);
+      continue;
+    }
 
     const groupSplitStep = splitGroupHeadingIngredientLine(cleanStepParagraph);
     if (groupSplitStep) {
@@ -754,6 +805,74 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     });
   }
 
+  // סינון־סוף אחד אחרי כל הדחיפות: כותרת/כלים/הערות לא מופיעים גם כמצרך או שלב,
+  // ומונה המצרכים תואם את מה שנראה. תוכן לא נמחק — הוא נשאר במקומו הנכון.
+  const titleKey = normalizeDupKey(title);
+  const noteKeys = new Set(notes.map(normalizeDupKey).filter(Boolean));
+  const sectionLabelRe = /^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|אופן ההכנה|אופן הכנה|הכנה|שלבי ההכנה|הוראות הכנה|ingredients?|instructions?|directions?|steps?|method)\s*:?$/i;
+  const seenIngredientKeys = new Set<string>();
+  let currentGroupKey = '';
+  ingredients = ingredients.filter((ing) => {
+    if (sectionLabelRe.test(ing.replace(/^###\s*/, '').trim())) return false;
+    // משפט פעולה בלי כמות שנפל למצרכים חוזר לשלבים, לא נספר כמצרך
+    const ingClean = cleanRecipeLinePrefix(ing).trim();
+    if (!ing.startsWith('### ') && ACTION_START_RE.test(ingClean) && !/^\d/.test(ingClean)) {
+      if (!steps.some((st) => normalizeDupKey(st) === normalizeDupKey(ingClean))) steps.push(ingClean);
+      return false;
+    }
+    const key = normalizeDupKey(ing);
+    if (!key) return false;
+    if (ing.startsWith('### ')) {
+      if (key === titleKey) return false;
+      if (equipHeaderRe.test(ing.replace(/^###\s*/, ''))) return false;
+      currentGroupKey = key;
+      return true;
+    }
+    if (key === titleKey) return false;
+    if (noteKeys.has(key)) return false;
+    const cleanIng = cleanRecipeLinePrefix(ing).replace(/^[^\p{L}\p{N}]+/u, '').trim();
+    if (STANDALONE_EQUIPMENT_RE.test(cleanIng) || isEquipmentSpecLine(cleanIng)) {
+      if (!equipment.includes(cleanIng)) equipment.push(cleanIng);
+      return false;
+    }
+    const scopedKey = currentGroupKey + '|' + key;
+    if (seenIngredientKeys.has(scopedKey)) return false;
+    seenIngredientKeys.add(scopedKey);
+    return true;
+  });
+  const seenStepKeys = new Set<string>();
+  steps = steps.filter((st) => {
+    if (sectionLabelRe.test(st.replace(/^###\s*/, '').trim())) return false;
+    const key = normalizeDupKey(st);
+    if (!key) return false;
+    if (key === titleKey) return false;
+    if (!st.startsWith('### ') && noteKeys.has(key)) return false;
+    if (st.startsWith('### ') && equipHeaderRe.test(st.replace(/^###\s*/, ''))) return false;
+    if (seenStepKeys.has(key)) return false;
+    seenStepKeys.add(key);
+    return true;
+  });
+  // כותרת קבוצה בלי תוכן אחריה לא נשארת
+  ingredients = ingredients.filter((item, idx, arr) => {
+    if (!item.startsWith('### ')) return true;
+    const next = arr[idx + 1];
+    return Boolean(next && !next.startsWith('### '));
+  });
+  steps = steps.filter((item, idx, arr) => {
+    if (!item.startsWith('### ')) return true;
+    const next = arr[idx + 1];
+    return Boolean(next && !next.startsWith('### '));
+  });
+
+  // כותרת הערות בלבד אינה הערה, ולא תופיע כמקטע ריק כפול
+  const finalNotes = Array.from(
+    new Map(
+      notes
+        .filter((n) => !notesHeaderRe.test(n.trim()))
+        .map((n) => [normalizeDupKey(n), normalizeNumberSpacing(n)] as const)
+    ).values()
+  );
+
   const yieldText = extractRecipeYield(rawInput) || extractRecipeYield(cleaned);
   const servings = extractRecipeServings(rawInput) ?? extractRecipeServings(cleaned);
   const times = extractRecipeTimes(rawInput);
@@ -766,9 +885,9 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     prepTimeText: times.prepTimeText ?? cleanedTimes.prepTimeText,
     cookTimeText: times.cookTimeText ?? cleanedTimes.cookTimeText,
     totalTimeText: times.totalTimeText ?? cleanedTimes.totalTimeText,
-    ingredients,
-    equipment,
-    steps,
-    notes,
+    ingredients: ingredients.map(normalizeNumberSpacing),
+    equipment: equipment.map(normalizeNumberSpacing),
+    steps: steps.map(normalizeNumberSpacing),
+    notes: finalNotes,
   };
 }

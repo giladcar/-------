@@ -98,12 +98,32 @@ function recipeTags(rec: SavedRecipeItem): string[] {
 function splitNotes(steps: string[]): { steps: string[]; notes: string[] } {
   const main: string[] = [];
   const notes: string[] = [];
+  let inNotes = false;
+  const headerRe =
+    /^[^\p{L}#]*(?:#{1,6}\s*)?(?:הערות\s*(?:ו|&|and)?\s*טיפים|טיפים\s*(?:ו|&|and)?\s*הערות|הערות|טיפים|הערה|טיפ|המלצות|notes?\s*(?:&|and)?\s*tips?|tips?\s*(?:&|and)?\s*notes?|notes?|tips?)\s*:?\s*$/iu;
+  const inlineRe =
+    /^[^\p{L}#]*(?:#{1,6}\s*)?(?:הערות\s*(?:ו|&|and)?\s*טיפים|טיפים\s*(?:ו|&|and)?\s*הערות|הערות|טיפים|המלצות|notes?\s*(?:&|and)?\s*tips?|tips?\s*(?:&|and)?\s*notes?|notes|tips)\s*[:\-–]\s*(.+)$/iu;
   for (const st of steps) {
-    const m = st.match(/^(?:הערה|הערות|טיפ|note|notes)\s*[:\-]\s*(.+)$/i);
-    if (m) notes.push(m[1]);
+    const t = st.trim();
+    if (headerRe.test(t)) {
+      inNotes = true;
+      continue;
+    }
+    const m = t.match(inlineRe);
+    if (m) {
+      notes.push(m[1].trim());
+      inNotes = true;
+      continue;
+    }
+    const single = t.match(/^(?:הערה|טיפ|note|tip)\s*[:\-]\s*(.+)$/i);
+    if (single && !inNotes) {
+      notes.push(single[1].trim());
+      continue;
+    }
+    if (inNotes) notes.push(t.replace(/^#{1,6}\s*/, ''));
     else main.push(st);
   }
-  return { steps: main, notes };
+  return { steps: main, notes: notes.filter((n) => n && !headerRe.test(n)) };
 }
 
 
@@ -855,6 +875,17 @@ export default function RecipeBookVault({
     setTimeout(() => setCopiedBook(false), 2000);
   };
 
+  const handleDownloadBookPdf = () =>
+    downloadStructuredRecipeBookPdf({
+      bookTitle: bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך',
+      dateLabel: generatedDateLabel,
+      scopeLabel:
+        exportScope === 'all' ? 'הכל' : exportScope === 'favorites' ? 'רק מועדפים' : 'רק נבחרים',
+      measureSystem,
+      sheets,
+      toc,
+    });
+
   const surfaceClass = darkMode
     ? 'bg-slate-900 text-slate-100 border-slate-800'
     : 'bg-white text-stone-900 border-stone-200';
@@ -887,7 +918,7 @@ export default function RecipeBookVault({
                   ? ' (' + savedRecipes.length + ' עותקים בניהול, כולל כפילויות)'
                   : ''}
               </span>
-              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600">
+              <span className={"text-xs font-bold px-2.5 py-1 rounded-full " + (darkMode ? "bg-amber-500/25 text-amber-300" : "bg-amber-500/15 text-amber-700")}>
                 ⭐{' '}
                 {savedRecipes.filter((r) => r.favorite).length === 1
                   ? 'מועדף אחד'
@@ -897,6 +928,11 @@ export default function RecipeBookVault({
             <p className={mutedClass + ' text-xs mt-1'}>
               בחר מתכונים לייצוא, סמן ⭐ למועדפים, או לחץ &ldquo;השתמש במתכון&rdquo; להתאמת כמויות
             </p>
+            {savedRecipes.length > countRecipesInBook(savedRecipes) && (
+              <p className="text-xs mt-1.5 font-semibold text-amber-700 dark:text-amber-300">
+                שים לב: יש עותקים כפולים של אותו מתכון בניהול. בספר ובייצוא כל מתכון מוצג פעם אחת, ולא נמחק כלום — אפשר למחוק כאן עותק מיותר.
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2">
@@ -909,7 +945,7 @@ export default function RecipeBookVault({
               title="כותרת ספר המתכונים"
             />
 
-            <div className="grid grid-cols-2 sm:flex items-center gap-2">
+            <div className="w-full sm:w-auto sm:flex items-center gap-2">
               <select
                 value={exportScope}
                 onChange={(e) => setExportScope(e.target.value as BookExportScope)}
@@ -919,7 +955,14 @@ export default function RecipeBookVault({
                 <option value="selected">ייצוא: נבחרים</option>
                 <option value="favorites">ייצוא: מועדפים</option>
               </select>
-
+              <button
+                type="button"
+                onClick={handleDownloadBookPdf}
+                disabled={recipesForBook.length === 0}
+                className="w-full sm:w-auto min-h-11 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 hover:to-teal-600 text-white font-extrabold text-sm cursor-pointer whitespace-nowrap"
+              >
+                ⬇️ ייצא PDF ({recipesCountLabel(recipesForBook.length)})
+              </button>
             </div>
           </div>
         </div>
@@ -1429,7 +1472,7 @@ export default function RecipeBookVault({
                                     {rec.title}
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                                    <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 font-bold">
+                                    <span className={"text-xs px-2.5 py-1 rounded-full font-bold " + (darkMode ? "bg-amber-500/25 text-amber-300" : "bg-amber-500/15 text-amber-700")}>
                                       {rec.category}
                                     </span>
                                     <span
@@ -1674,7 +1717,7 @@ export default function RecipeBookVault({
                                   {rec.title}
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                                  <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 font-bold">
+                                  <span className={"text-xs px-2.5 py-1 rounded-full font-bold " + (darkMode ? "bg-amber-500/25 text-amber-300" : "bg-amber-500/15 text-amber-700")}>
                                     {rec.category}
                                   </span>
                                   <span
@@ -1807,23 +1850,28 @@ export default function RecipeBookVault({
             style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
             className={BOOK_FRAME + ' rounded-[28px] px-4 pt-10 pb-24 sm:px-12 sm:pt-14 sm:pb-28 min-h-[560px] sm:min-h-[720px] flex flex-col'}
           >
-            <CornerOrnament className="absolute top-3 right-3 w-24 sm:w-36 opacity-90" />
-            <CornerOrnament className="absolute top-3 left-3 w-24 sm:w-36 opacity-90" style={{ transform: 'scaleX(-1)' }} />
-            <CornerOrnament className="absolute bottom-3 right-3 w-24 sm:w-36 opacity-90" style={{ transform: 'scaleY(-1)' }} />
-            <CornerOrnament className="absolute bottom-3 left-3 w-24 sm:w-36 opacity-90" style={{ transform: 'scale(-1,-1)' }} />
+            <CornerOrnament className="absolute top-2 right-2 w-11 sm:w-36 opacity-60 sm:opacity-90 pointer-events-none" />
+            <CornerOrnament className="absolute top-2 left-2 w-11 sm:w-36 opacity-60 sm:opacity-90 pointer-events-none" style={{ transform: 'scaleX(-1)' }} />
+            <CornerOrnament className="absolute bottom-2 right-2 w-11 sm:w-36 opacity-60 sm:opacity-90 pointer-events-none" style={{ transform: 'scaleY(-1)' }} />
+            <CornerOrnament className="absolute bottom-2 left-2 w-11 sm:w-36 opacity-60 sm:opacity-90 pointer-events-none" style={{ transform: 'scale(-1,-1)' }} />
             <div className="flex-1 flex items-center justify-center py-16">
               <div className="relative border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] px-4 py-10 sm:px-16 sm:py-14 text-center max-w-xl w-full mx-2 sm:mx-4">
-                <LeafSprig className="absolute -top-10 -right-6 w-12 sm:w-16" />
-                <LeafSprig className="absolute -bottom-10 -left-6 w-12 sm:w-16" flip />
+                <LeafSprig className="absolute -top-12 -right-7 w-9 sm:w-14 pointer-events-none" />
+                <LeafSprig className="absolute -bottom-12 -left-7 w-9 sm:w-14 pointer-events-none" flip />
                 <h2 className="text-[clamp(1.65rem,8vw,3rem)] font-black leading-snug text-[#14532d] break-words">
                   {bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}
                 </h2>
                 <DotSeparator />
                 <p className="text-xs sm:text-sm text-[#14532d]/75">
-                  {recipesCountLabel(recipesForBook.length)}
-                  {exportScope === 'all' ? ' בספר' : ' בייצוא'} • תאריך הפקה: {generatedDateLabel} • מידות:{' '}
+                  {recipesCountLabel(recipesForBook.length) + ' '}
+                  {exportScope === 'all' ? 'בספר' : 'בייצוא'} • תאריך הפקה: {generatedDateLabel} • מידות:{' '}
                   {measureSystem === 'us' ? 'אמריקאיות (cup / tbsp / oz)' : 'מטריות / ישראליות'}
                 </p>
+                {savedRecipes.length > countRecipesInBook(savedRecipes) && (
+                  <p className="text-[11px] sm:text-xs text-[#14532d]/60 mt-1">
+                    {'בניהול: ' + savedRecipes.length + ' עותקים, כולל כפילויות שלא מוצגות פעמיים בספר'}
+                  </p>
+                )}
               </div>
             </div>
             <div className="relative z-10 text-center text-[11px] text-[#14532d]/60 pb-1"><bdi>עמוד 1</bdi></div>
@@ -1835,10 +1883,10 @@ export default function RecipeBookVault({
               style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
               className={BOOK_FRAME + ' rounded-[28px] px-5 pt-8 pb-20 sm:px-12 sm:pt-10 sm:pb-24'}
             >
-              <CornerOrnament className="absolute top-3 right-3 w-20 sm:w-28 opacity-80" />
-              <CornerOrnament className="absolute bottom-3 left-3 w-20 sm:w-28 opacity-80" style={{ transform: 'scale(-1,-1)' }} />
-              <div className="relative">
-                <h3 className="text-center text-2xl sm:text-3xl font-black text-[#14532d]">תוכן עניינים</h3>
+              <CornerOrnament className="absolute top-2 right-2 w-10 sm:w-28 opacity-55 sm:opacity-80 pointer-events-none" />
+              <CornerOrnament className="absolute bottom-2 left-2 w-10 sm:w-28 opacity-55 sm:opacity-80 pointer-events-none" style={{ transform: 'scale(-1,-1)' }} />
+              <div className="relative z-10">
+                <h3 className="text-center text-2xl sm:text-3xl font-black text-[#14532d] px-14 sm:px-0">תוכן עניינים</h3>
                 <DotSeparator />
                 <div className="space-y-4 mt-4">
                   {toc.map((cat) => (
@@ -1861,7 +1909,7 @@ export default function RecipeBookVault({
                               onClick={() => scrollToSection(sub.subDomId)}
                               className="font-bold text-sm hover:underline cursor-pointer text-right min-w-0 break-words"
                             >
-                              {sub.subCategory} ({sub.recipes.length})
+                              {sub.subCategory} <bdi>({sub.recipes.length})</bdi>
                             </button>
                             <span className="text-[11px] text-[#14532d]/60 shrink-0"><bdi>עמוד {sub.subPage}</bdi></span>
                           </div>
@@ -1892,7 +1940,7 @@ export default function RecipeBookVault({
 
           {/* ===== סרגל פעולות ===== */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs text-[#14532d]/70">
+            <span className={"text-xs font-semibold " + (darkMode ? "text-emerald-200/85" : "text-[#14532d]/75")}>
               גודל עמוד קבוע (<bdi>{FIXED_PAGE_CAPACITY_LINES} שורות</bdi>) • גלישה אוטומטית לעמוד הבא
             </span>
             <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
@@ -1905,21 +1953,7 @@ export default function RecipeBookVault({
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  downloadStructuredRecipeBookPdf({
-                    bookTitle: bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך',
-                    dateLabel: generatedDateLabel,
-                    scopeLabel:
-                      exportScope === 'all'
-                        ? 'הכל'
-                        : exportScope === 'favorites'
-                        ? 'רק מועדפים'
-                        : 'רק נבחרים',
-                    measureSystem,
-                    sheets,
-                    toc,
-                  })
-                }
+                onClick={handleDownloadBookPdf}
                 className="px-3.5 py-2.5 rounded-xl text-xs font-bold border border-[#14532d]/40 bg-[#fdfaf1] text-[#14532d] hover:bg-[#f3ecd9] cursor-pointer"
               >
                 הורד PDF מסודר
@@ -1947,25 +1981,25 @@ export default function RecipeBookVault({
                       key={sheet.pageNumber}
                       id={banner.domId}
                       style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
-                      className={BOOK_FRAME + ' rounded-[28px] px-4 pt-12 pb-24 sm:px-12 sm:pb-28 min-h-[480px] sm:min-h-[640px] flex flex-col'}
+                      className={BOOK_FRAME + ' rounded-[28px] px-4 pt-10 pb-8 sm:px-12 sm:pt-12 sm:pb-28 sm:min-h-[640px] print:min-h-[640px] flex flex-col'}
                     >
-                      <CornerOrnament className="absolute top-3 right-3 w-24 sm:w-32 opacity-90" />
-                      <CornerOrnament className="absolute top-3 left-3 w-24 sm:w-32 opacity-90" style={{ transform: 'scaleX(-1)' }} />
-                      <CornerOrnament className="absolute bottom-3 right-3 w-24 sm:w-32 opacity-90" style={{ transform: 'scaleY(-1)' }} />
-                      <CornerOrnament className="absolute bottom-3 left-3 w-24 sm:w-32 opacity-90" style={{ transform: 'scale(-1,-1)' }} />
-                      <div className="flex-1 flex flex-col items-center justify-center text-center px-4 space-y-3">
-                        <div className="text-xs tracking-widest font-bold text-[#b3546e]">
+                      <CornerOrnament className="absolute top-2 right-2 w-10 sm:w-32 opacity-55 sm:opacity-90 pointer-events-none" />
+                      <CornerOrnament className="absolute top-2 left-2 w-10 sm:w-32 opacity-55 sm:opacity-90 pointer-events-none" style={{ transform: 'scaleX(-1)' }} />
+                      <CornerOrnament className="absolute bottom-2 right-2 w-10 sm:w-32 opacity-55 sm:opacity-90 pointer-events-none" style={{ transform: 'scaleY(-1)' }} />
+                      <CornerOrnament className="absolute bottom-2 left-2 w-10 sm:w-32 opacity-55 sm:opacity-90 pointer-events-none" style={{ transform: 'scale(-1,-1)' }} />
+                      <div className="relative z-10 sm:flex-1 flex flex-col items-center justify-center text-center px-10 sm:px-4 py-8 sm:py-0 space-y-3">
+                        <div className="text-xs tracking-widest font-bold text-[#b3546e] px-6 sm:px-0">
                           {banner.kind === 'category-banner'
                             ? 'קטגוריה ראשית'
                             : banner.category}
                         </div>
                         <div className="relative border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] px-8 py-8 sm:px-14">
-                          <LeafSprig className="absolute -top-9 -right-5 w-11" />
-                          <LeafSprig className="absolute -bottom-9 -left-5 w-11" flip />
+                          <LeafSprig className="absolute -top-11 -right-6 w-8 sm:w-11 pointer-events-none" />
+                          <LeafSprig className="absolute -bottom-11 -left-6 w-8 sm:w-11 pointer-events-none" flip />
                           <h3 className="text-[clamp(1.65rem,8vw,3rem)] font-black text-[#14532d] break-words">{banner.title}</h3>
                         </div>
                         <DotSeparator />
-                        <p className="text-sm text-[#14532d]/75">{recipesCountLabel(banner.recipeCount || 0)} בחלק זה</p>
+                        <p className="text-sm text-[#14532d]/75"><bdi>{recipesCountLabel(banner.recipeCount || 0)}</bdi> בחלק זה</p>
                       </div>
                       <div className="relative z-10 flex justify-between gap-3 text-[11px] text-[#14532d]/60 px-1 pb-1">
                         <span title={bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'} className="min-w-0 truncate">{bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}</span>
@@ -1998,8 +2032,15 @@ export default function RecipeBookVault({
                       const equipment = blk.isContinuation
                         ? []
                         : recipeEquipment(rec, blk.steps || []);
-                      const { steps, notes } = splitNotes(
+                      const split = splitNotes(
                         removeEquipmentSection(blk.steps || [], equipment)
+                      );
+                      const steps = split.steps;
+                      const notes = Array.from(
+                        new Set([
+                          ...split.notes,
+                          ...(blk.isContinuation ? [] : rec.notes || []),
+                        ].map((n) => n.trim()).filter(Boolean))
                       );
                       const tags = recipeTags(rec);
                       while (tags.length < 3) tags.push('');
@@ -2011,8 +2052,8 @@ export default function RecipeBookVault({
                           style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
                           className={BOOK_FRAME + ' rounded-[28px] px-5 pt-8 pb-11 sm:px-12 sm:pt-9 sm:pb-12'}
                         >
-                          <CornerOrnament className="absolute top-2 right-2 w-16 sm:w-20 opacity-70 pointer-events-none" />
-                          <CornerOrnament className="absolute top-2 left-2 w-16 sm:w-20 opacity-70 pointer-events-none" style={{ transform: 'scaleX(-1)' }} />
+                          <CornerOrnament className="absolute top-2 right-2 w-9 sm:w-20 opacity-45 sm:opacity-70 pointer-events-none" />
+                          <CornerOrnament className="absolute top-2 left-2 w-9 sm:w-20 opacity-45 sm:opacity-70 pointer-events-none" style={{ transform: 'scaleX(-1)' }} />
 
                           {/* שם המתכון במסגרת גדולה */}
                           <div className="relative mx-auto max-w-2xl border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] px-3 py-5 sm:px-6 sm:py-6 text-center">
@@ -2030,7 +2071,7 @@ export default function RecipeBookVault({
                             {tags.map((tag, i) => (
                               <div
                                 key={i}
-                                className="border border-[#14532d] bg-[#fdfaf1] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4] px-1.5 py-2.5 text-center text-[clamp(0.72rem,3.4vw,0.875rem)] font-bold text-[#14532d] min-h-[42px] flex items-center justify-center min-w-0 break-words leading-tight"
+                                className="border border-[#14532d] bg-[#fdfaf1] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4] px-1.5 py-2.5 text-center text-[clamp(0.8rem,3.8vw,0.95rem)] font-extrabold text-[#14532d] min-h-[48px] flex items-center justify-center min-w-0 break-words leading-tight"
                               >
                                 {tag}
                               </div>

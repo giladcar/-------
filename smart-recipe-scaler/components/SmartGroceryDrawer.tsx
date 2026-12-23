@@ -15,6 +15,9 @@ interface SmartGroceryDrawerProps {
   recipes: SavedGroceryRecipe[];
   onRemoveRecipe: (id: string) => void;
   onClearAllRecipes: () => void;
+  currentRecipeTitle?: string;
+  currentRecipeIngredientCount?: number;
+  onAddCurrentRecipe?: () => void;
 }
 
 const CATEGORIES: SupermarketCategory[] = [
@@ -42,6 +45,9 @@ export default function SmartGroceryDrawer({
   recipes,
   onRemoveRecipe,
   onClearAllRecipes,
+  currentRecipeTitle,
+  currentRecipeIngredientCount = 0,
+  onAddCurrentRecipe,
 }: SmartGroceryDrawerProps) {
   const [checkedKeys, setCheckedKeys] = useState<Record<string, boolean>>({});
   const [manualItems, setManualItems] = useState<string[]>([]);
@@ -87,7 +93,7 @@ export default function SmartGroceryDrawer({
   return (
     <div
       dir="rtl"
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
@@ -121,7 +127,7 @@ export default function SmartGroceryDrawer({
             type="button"
             onClick={onClose}
             className={
-              'w-8 h-8 rounded-lg flex items-center justify-center font-bold cursor-pointer ' +
+              'w-11 h-11 shrink-0 rounded-lg flex items-center justify-center font-bold cursor-pointer ' +
               (darkMode ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-stone-200 text-stone-600')
             }
           >
@@ -148,6 +154,15 @@ export default function SmartGroceryDrawer({
               )}
             </div>
 
+            {onAddCurrentRecipe && currentRecipeIngredientCount > 0 && (
+              <button
+                type="button"
+                onClick={onAddCurrentRecipe}
+                className="w-full min-h-11 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold cursor-pointer"
+              >
+                🛒 הוסף את מצרכי המתכון לקניות{currentRecipeTitle ? ' — ' + currentRecipeTitle : ''} ({currentRecipeIngredientCount} מצרכים)
+              </button>
+            )}
             {recipes.length === 0 ? (
               <div
                 className={
@@ -155,7 +170,7 @@ export default function SmartGroceryDrawer({
                   (darkMode ? 'border-slate-700 text-slate-400' : 'border-stone-300 text-stone-500')
                 }
               >
-                עדיין לא הוספת מתכונים. לחץ על <strong>"🛒 הוסף לרשימת קניות"</strong> ליד כל מתכון מותאם כדי לאחד מצרכים לארוחה.
+                הרשימה עדיין ריקה. אפשר להוסיף את מצרכי המתכון שבעורך בכפתור שלמעלה, או להוסיף פריט ידני למטה.
               </div>
             ) : (
               <div className="flex flex-wrap gap-2">
@@ -191,9 +206,9 @@ export default function SmartGroceryDrawer({
               type="text"
               value={manualInput}
               onChange={(e) => setManualInput(e.target.value)}
-              placeholder="הוסף פריט ידני לרשימה (לדוגמה: 2 חלות לשבת, נייר אפייה)..."
+              placeholder="הוסף פריט ידני, למשל: חלות, נייר אפייה"
               className={
-                'flex-1 px-3 py-2 rounded-xl border text-xs focus:outline-none ' +
+                'flex-1 min-w-0 min-h-11 px-3 py-2 rounded-xl border text-[13px] focus:outline-none placeholder:text-[12px] ' +
                 (darkMode
                   ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-400'
                   : 'bg-stone-50 border-stone-300 text-stone-900 placeholder-stone-400')
@@ -201,7 +216,7 @@ export default function SmartGroceryDrawer({
             />
             <button
               type="submit"
-              className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold cursor-pointer"
+              className="shrink-0 min-h-11 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold cursor-pointer"
             >
               + הוסף
             </button>

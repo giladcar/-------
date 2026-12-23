@@ -96,6 +96,23 @@ select {
   max-width: 100%;
 }
 
+/* שורות מעורבות עברית+אנגלית: כל פסקה לפי התו החזק הראשון שלה,
+   כך שפיסוק ומספרים לא קופצים לצד הלא נכון */
+textarea,
+input[type='text'],
+input:not([type]) {
+  unicode-bidi: plaintext;
+}
+textarea:not(.text-center),
+input[type='text']:not(.text-center),
+input:not([type]):not(.text-center) {
+  text-align: start;
+}
+input[type='url'],
+input[dir='ltr'] {
+  unicode-bidi: isolate;
+}
+
 /* יעדי מגע נוחים בטלפון */
 @media (pointer: coarse) {
   button,
@@ -240,3 +257,22 @@ select {
     stroke: #14532d;
   }
 }
+
+/* מובייל: בלי backdrop-blur — בטלפון הוא גורם לציור מחדש כבד מעל עמוד מעוטר
+   ופאנל "המרות ועוד" נראה תקוע. רקע אטום במקום. */
+@media (max-width: 640px), (pointer: coarse) {
+  *, *::before, *::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+/* כפתור מושבת נראה מושבת, לא פעיל */
+button:disabled, [role='button'][aria-disabled='true'] {
+  opacity: 0.45 !important;
+  filter: saturate(0.35);
+  cursor: not-allowed !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+input::placeholder, textarea::placeholder { text-overflow: ellipsis; }

@@ -186,12 +186,32 @@ function recipeTags(rec: SavedRecipeItem): string[] {
 function splitNotes(steps: string[]): { steps: string[]; notes: string[] } {
   const main: string[] = [];
   const notes: string[] = [];
+  let inNotes = false;
+  const headerRe =
+    /^[^\p{L}#]*(?:#{1,6}\s*)?(?:הערות\s*(?:ו|&|and)?\s*טיפים|טיפים\s*(?:ו|&|and)?\s*הערות|הערות|טיפים|הערה|טיפ|המלצות|notes?\s*(?:&|and)?\s*tips?|tips?\s*(?:&|and)?\s*notes?|notes?|tips?)\s*:?\s*$/iu;
+  const inlineRe =
+    /^[^\p{L}#]*(?:#{1,6}\s*)?(?:הערות\s*(?:ו|&|and)?\s*טיפים|טיפים\s*(?:ו|&|and)?\s*הערות|הערות|טיפים|המלצות|notes?\s*(?:&|and)?\s*tips?|tips?\s*(?:&|and)?\s*notes?|notes|tips)\s*[:\-–]\s*(.+)$/iu;
   for (const st of steps) {
-    const m = st.match(/^(?:הערה|הערות|טיפ|note|notes)\s*[:\-]\s*(.+)$/i);
-    if (m) notes.push(m[1]);
+    const t = st.trim();
+    if (headerRe.test(t)) {
+      inNotes = true;
+      continue;
+    }
+    const m = t.match(inlineRe);
+    if (m) {
+      notes.push(m[1].trim());
+      inNotes = true;
+      continue;
+    }
+    const single = t.match(/^(?:הערה|טיפ|note|tip)\s*[:\-]\s*(.+)$/i);
+    if (single && !inNotes) {
+      notes.push(single[1].trim());
+      continue;
+    }
+    if (inNotes) notes.push(t.replace(/^#{1,6}\s*/, ''));
     else main.push(st);
   }
-  return { steps: main, notes };
+  return { steps: main, notes: notes.filter((n) => n && !headerRe.test(n)) };
 }
 
 
@@ -587,7 +607,14 @@ function renderPagesToJpegDataUrls(params: {
       const rec = blk.recipe;
       const factor = rec.originalServings > 0 ? rec.targetServings / rec.originalServings : 1;
       const equipment = blk.isContinuation ? [] : recipeEquipment(rec, blk.steps || []);
-      const { steps, notes } = splitNotes(removeEquipmentSection(blk.steps || [], equipment));
+      const split = splitNotes(removeEquipmentSection(blk.steps || [], equipment));
+      const steps = split.steps;
+      const notes = Array.from(
+        new Set([
+          ...split.notes,
+          ...(blk.isContinuation ? [] : rec.notes || []),
+        ].map((n) => n.trim()).filter(Boolean))
+      );
       const ings = (blk.ingredients || []).map((l) =>
         stripGroupMarker(l) !== null
           ? l
@@ -702,17 +729,19 @@ function renderPagesToJpegDataUrls(params: {
             ctx.save();
             ctx.strokeStyle = GREEN;
             ctx.lineWidth = 2.6;
-            ctx.strokeRect(tx, y, tagW, 58);
+            ctx.strokeRect(tx, y, tagW, 76);
             ctx.strokeStyle = PINK;
             ctx.lineWidth = 1.6;
-            ctx.strokeRect(tx + 7, y + 7, tagW - 14, 44);
+            ctx.strokeRect(tx + 7, y + 7, tagW - 14, 62);
             ctx.restore();
             if (tag) {
-              const lines = wrapHebrewLine(ctx, tag, tagW - 30, 'bold 23px Arial, sans-serif');
-              drawAlignedLine(ctx, lines[0], tx + tagW / 2, y + 16, 'bold 23px Arial, sans-serif', GREEN, 'center');
+              const lines = wrapHebrewLine(ctx, tag, tagW - 30, 'bold 23px Arial, sans-serif').slice(0, 2);
+              lines.forEach((line, li) => {
+                drawAlignedLine(ctx, line, tx + tagW / 2, y + (lines.length > 1 ? 10 + li * 28 : 24), 'bold 23px Arial, sans-serif', GREEN, 'center');
+              });
             }
           });
-          y += 58 + 34;
+          y += 76 + 34;
 
           // כלים (רק אם יש)
           if (equipment.length > 0) {

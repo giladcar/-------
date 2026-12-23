@@ -41,13 +41,18 @@ export function GlobalUnitBar({
           <button
             type="button"
             onClick={onResetAll}
-            className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-300 border border-amber-500/30 transition cursor-pointer"
+            className="text-[11px] font-bold px-3 min-h-11 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-300 border border-amber-500/30 transition cursor-pointer"
           >
-            איפוס הכל למקורי
+            אפס המרות
           </button>
         )}
       </div>
 
+      {globalUnit !== 'original' && (
+        <p className={'text-[11px] font-semibold ' + (darkMode ? 'text-slate-400' : 'text-stone-500')}>
+          מצרכי ספירה כמו ביצים ותפוחים נשארים ביחידות.
+        </p>
+      )}
       <div className="flex flex-wrap gap-1.5">
         {CONVERSION_UNITS.map((u) => {
           const active = globalUnit === u.id;
@@ -57,7 +62,7 @@ export function GlobalUnitBar({
               type="button"
               onClick={() => onChangeGlobalUnit(u.id)}
               className={
-                'px-2.5 py-1 rounded-lg text-xs font-semibold transition border cursor-pointer ' +
+                'px-3 min-h-11 rounded-lg text-xs font-semibold transition border cursor-pointer ' +
                 (active
                   ? 'bg-amber-500 text-stone-950 border-amber-500 font-bold shadow-xs'
                   : darkMode
@@ -79,6 +84,8 @@ interface IngredientUnitSelectProps {
   isOverridden: boolean;
   onChange: (unit: ConversionUnit) => void;
   darkMode?: boolean;
+  /** מצרך ספירה (ביצים/תפוחים) שלא הומר בפועל: הבורר מציג "יחידות" */
+  showCountUnit?: boolean;
 }
 
 export function IngredientUnitSelect({
@@ -86,21 +93,22 @@ export function IngredientUnitSelect({
   isOverridden,
   onChange,
   darkMode = false,
+  showCountUnit = false,
 }: IngredientUnitSelectProps) {
   return (
     <select
       dir="rtl"
       aria-label="בחר יחידת מידה למצרך"
-      value={value}
+      value={showCountUnit ? '__count' : value}
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onChange={(e) => {
         e.stopPropagation();
-        onChange(e.target.value as ConversionUnit);
+        if (e.target.value !== '__count') onChange(e.target.value as ConversionUnit);
       }}
       title={isOverridden ? 'יחידה מותאמת אישית למצרך זה' : 'המר מצרך זה בנפרד'}
       className={
-        'shrink-0 text-xs font-semibold rounded-lg px-2 py-1 border focus:outline-none cursor-pointer transition ' +
+        'shrink-0 min-w-[5.75rem] max-w-[8rem] min-h-11 text-xs font-semibold rounded-lg px-2 py-1 border focus:outline-none cursor-pointer transition ' +
         (isOverridden
           ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500 font-bold'
           : darkMode
@@ -108,6 +116,11 @@ export function IngredientUnitSelect({
           : 'bg-white text-stone-700 border-stone-300 hover:border-amber-400')
       }
     >
+      {showCountUnit && (
+        <option value="__count" className={darkMode ? 'bg-slate-900 text-slate-100' : 'bg-white text-stone-900'}>
+          יחידות
+        </option>
+      )}
       {CONVERSION_UNITS.map((u) => (
         <option
           key={u.id}
