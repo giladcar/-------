@@ -346,7 +346,7 @@ export function formatCleanNumber(num: number): string {
     }
   }
 
-  return sign + formatNumberWithSeparators(absNum, 2);
+  return sign + formatNumberWithSeparators(absNum, absNum >= 1000 ? 3 : 2);
 }
 
 function promoteLargeMetricUnits(
@@ -715,7 +715,10 @@ export function parseAndScaleLine(
 
   const rawAmount = match[1];
   const rawUnit = match[2] ? match[2].toLowerCase() : null;
-  let ingredientName = scaleEmbeddedParentheticalWeights(match[3].trim(), safeScale);
+  let ingredientName = scaleEmbeddedParentheticalWeights(match[3].trim(), safeScale)
+    .replace(/\(\s*~\s*[\d,]+(?:\.\d+)?\s*(?:גרם|g)\s*(?:,\s*הערכה)?\s*\)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 
   const detailedAmount = parseFractionNumberDetailed(rawAmount);
   if (detailedAmount.invalidReason || detailedAmount.value === null || !Number.isFinite(detailedAmount.value)) {
@@ -1053,7 +1056,7 @@ export function splitStepHeadingAndBody(line: string): { heading: string | null;
       withoutStepNum
     );
   const looksLikeSubRecipeTitle =
-    /^(?:מתכון\s+(?:ל|ראשון|שני|שלישי|\d+)|גרסה\s+|אפשרות\s+|חלק\s+|שיטה\s+|לביבות\s+|קציצות\s+|עוגת\s+|עוגיות\s+|מאפינס\s+|פנקייק|רוטב\s+|מילוי\s+|ציפוי\s+|בצק\s+|להגשה\b|לציפוי\b|למילוי\b|for\s+the\s+)/i.test(
+    /^(?:מתכון\s+(?:ל|ראשון|שני|שלישי|\d+)|גרסה\s+|אפשרות\s+|חלק\s+|שיטה\s+|לביבות\s+|קציצות\s+|עוגת\s+|עוגיות\s+|מאפינס\s+|פנקייק|רוטב\s+|מילוי\s+|ציפוי\s+|בצק\s+|להגשה(?:\s|:|$)|לציפוי(?:\s|:|$)|למילוי(?:\s|:|$)|for\s+the\s+)/i.test(
       withoutStepNum
     ) ||
     (!withoutStepNum.endsWith('.') &&
@@ -1101,6 +1104,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     /(השאירו תגובה|שתפו בתגובות|שמרו את הפוסט|שמרו למאוחר|לינק[^\n]{0,20}בביו|קישור[^\n]{0,20}בביו|הקישור בביו|תייגו|עקבו אחרי|בתיאבון|שמור מתכון|הדפס מתכון|לחצו כאן|save this post|link in bio|follow for more|tag a friend|subscribe|cookie|privacy|all rights reserved|^#[^\s]+(?:\s+#[^\s]+)*(?:\s+@\S+)?$)/i;
 
   let section: 'unknown' | 'ingredients' | 'steps' = 'unknown';
+  let inIngredientGroup = false;
   const ingredients: string[] = [];
   const steps: string[] = [];
 
@@ -1219,6 +1223,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     }
     if (stepHeaders.test(cleanNoNum)) {
       section = 'steps';
+      inIngredientGroup = false;
       continue;
     }
 
@@ -1236,14 +1241,16 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
       const cleanH = stripTimerUiArtifacts(subHeaderCheck.heading);
       if (!cleanH) continue;
       // כותרות קבוצת מצרכים כמו "לציפוי:" / "להגשה:" / "למילוי:" יישמרו תמיד כקבוצת מצרכים כשיש אחריהן מצרכים
-      const isIngredientGroupHeader = /^(?:לציפוי|להגשה|למילוי|לרוטב|לבצק|לקרם|לקישוט|for\s+the\s+(?:frosting|glaze|topping|filling|sauce|serving))\b/i.test(
+      const isIngredientGroupHeader = /^(?:לציפוי|להגשה|למילוי|לרוטב|לבצק|לקרם|לקישוט|for\s+the\s+(?:frosting|glaze|topping|filling|sauce|serving))(?:\s|:|$)/i.test(
         cleanH
       );
       if (nextIsIngredient || isIngredientGroupHeader || section === 'ingredients') {
         section = 'ingredients';
+        inIngredientGroup = isIngredientGroupHeader;
         ingredients.push('### ' + cleanH);
       } else {
         section = 'steps';
+        inIngredientGroup = false;
         steps.push('### ' + cleanH);
       }
       continue;
@@ -1266,6 +1273,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     if (section === 'ingredients') {
       if (isNumberedStep || hasCookingDetails || subHeaderCheck.heading) {
         section = 'steps';
+        inIngredientGroup = false;
         pushStepWithHeadingCheck(cleanNoNum);
       } else {
         ingredients.push(cleanNoNum);
@@ -1274,9 +1282,15 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     }
 
     if (section === 'steps') {
-      if (isIngredientCandidate(cleanNoNum) && !/^\d+[.)](?!\d)\s+/.test(rawLine)) {
+      const groupItem =
+        inIngredientGroup &&
+        !actionVerbRegex.test(coreNoParens) &&
+        !timeOrTempInstructionRegex.test(coreNoParens) &&
+        cleanNoNum.length <= 95;
+      if ((isIngredientCandidate(cleanNoNum) || groupItem) && !/^\d+[.)](?!\d)\s+/.test(rawLine)) {
         ingredients.push(cleanNoNum);
       } else {
+        inIngredientGroup = false;
         pushStepWithHeadingCheck(cleanNoNum);
       }
       continue;

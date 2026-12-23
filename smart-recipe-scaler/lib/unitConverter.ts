@@ -310,14 +310,14 @@ export function convertIngredientLine(
 
   // חילוץ והסרת הערת גרמים בסוגריים כמו (~420 גרם) כדי למנוע כפילות
   let extractedGramsHint: number | null = null;
-  const parenGramMatch = displayLine.match(/\(\s*~?\s*(\d+(?:\.\d+)?)\s*גרם\s*\)/);
+  const parenGramMatch = displayLine.match(/\(\s*~?\s*([\d,]+(?:\.\d+)?)\s*גרם\s*(?:,\s*הערכה)?\s*\)/);
   if (parenGramMatch) {
-    extractedGramsHint = parseFloat(parenGramMatch[1]);
+    extractedGramsHint = parseFloat(parenGramMatch[1].replace(/,/g, ''));
   }
 
   const cleanedLine = normalizeMultiplicationInIngredientLine(displayLine)
     .replace(/^(?:[•*]\s*|-\s+)/, '')
-    .replace(/\(\s*~?\s*\d+(?:\.\d+)?\s*גרם\s*\)/g, '')
+    .replace(/\(\s*~?\s*[\d,]+(?:\.\d+)?\s*גרם\s*(?:,\s*הערכה)?\s*\)/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 

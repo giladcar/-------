@@ -226,9 +226,11 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
     .map((s) => s.trim())
     .filter((s) => !isNoiseLine(s) && s.length >= 3);
 
+  const groupHeaderRe =
+    /^(?:###\s*)?(לציפוי|להגשה|למילוי|לבצק|לרוטב|למלית|לקישוט|לקרם|for\s+the\s+(?:frosting|glaze|topping|filling|sauce|serving))\s*:?$/i;
   const cleanEquipment = payload.equipment
     .map((e) => e.trim())
-    .filter((e) => !isNoiseLine(e));
+    .filter((e) => !isNoiseLine(e) && !groupHeaderRe.test(e));
 
   const cleanNotes = payload.notes
     .map((n) => n.trim())
@@ -255,10 +257,47 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
       ? '### ' + line.replace(/:\s*$/, '')
       : line
   );
+
+  // קבוצת מצרכים שהגיעה בתוך ההוראות (למשל HowToSection "לציפוי") שייכת למצרכים,
+  // כדי שתוכפל כמו שאר המצרכים ולא תופיע כשלב הכנה.
+  const actionStepRe =
+    /(?:מחממים|מערבבים|מוסיפים|אופים|מבשלים|מטגנים|מקציפים|חותכים|קוצצים|מקררים|מכניסים|יוצקים|לשים|מרדדים|מתבלים|מגישים|טורפים|מקפלים|משמנים|מניחים|מורחים|מסדרים|ממיסים|מעבירים|מרתיחים|מכסים|מסננים|שוטפים|יוצרים|מרפדים|מרססים|מברישים|הופכים|מפזרים|preheat|mix|stir|add|bake|boil|fry|whisk|chop|slice|cool|pour|knead|simmer|beat|fold|roast|cook|serve|heat|melt|spread|sprinkle)(?=\s|[.,!?;:]|$)/i;
+  const keptSteps: string[] = [];
+  const movedGroupItems: string[] = [];
+  let inIngredientGroup = false;
+  for (const step of cleanSteps) {
+    const groupMatch = step.match(groupHeaderRe);
+    if (groupMatch) {
+      inIngredientGroup = true;
+      const heading = '### ' + groupMatch[1];
+      if (!groupedIngredients.includes(heading) && !movedGroupItems.includes(heading)) {
+        movedGroupItems.push(heading);
+      }
+      continue;
+    }
+    const looksLikeIngredient =
+      inIngredientGroup &&
+      step.length <= 95 &&
+      !actionStepRe.test(step) &&
+      !/\d+\s*(?:דקות|שעות|מעלות|minutes?|hours?|degrees?)/i.test(step);
+    if (looksLikeIngredient) {
+      if (!groupedIngredients.includes(step) && !movedGroupItems.includes(step)) {
+        movedGroupItems.push(step);
+      }
+    } else {
+      inIngredientGroup = false;
+      keptSteps.push(step);
+    }
+  }
+  const finalIngredients = [...groupedIngredients, ...movedGroupItems].filter((item, idx, arr) => {
+    if (!item.startsWith('### ')) return true;
+    const next = arr[idx + 1];
+    return Boolean(next && !next.startsWith('### '));
+  });
   return {
     title: cleanTitle,
-    ingredients: groupedIngredients,
-    steps: cleanSteps,
+    ingredients: finalIngredients,
+    steps: keptSteps,
     equipment: cleanEquipment,
     notes: cleanNotes,
     sourceMethod: payload.sourceMethod,
@@ -712,7 +751,7 @@ async function tryDirectMain(normalizedUrl: string): Promise<DirectOutcome> {
     if (extracted) extracted.sourceUrl = res.finalUrl;
     return { payload: extracted, status: res.status, blocked: false, networkError: false };
   } catch (err) {
-    if (err instanceof RecipeFetchError && err.kind === 'invalid') throw err;
+    if (err instanceof RecipeFetchError && (err.kind === 'invalid' || err.kind === 'not_found')) throw err;
     return { payload: null, status: 0, blocked: false, networkError: true };
   }
 }
@@ -850,7 +889,7 @@ export async function fetchRecipeFromUrlSmart(rawUrl: string): Promise<Extracted
   if (direct.status >= 200 && direct.status < 300 && !direct.blocked) {
     throw new RecipeFetchError(
       'not_found',
-      'לא נמצא מתכון בקישור הזה. ודא שהקישור מוביל לדף מתכון, או הדבק את הטקסט בלשונית "הדבק טקסט / בלוג".'
+      'לא נמצא מתכון בעמוד הזה. ודא שהקישור מוביל לדף מתכון, או הדבק את הטקסט בלשונית "הדבק טקסט / בלוג".'
     );
   }
   if (direct.status === 404 || direct.status === 410) {

@@ -59,7 +59,6 @@ export default function RecipeBookVault({
 
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [exportScope, setExportScope] = useState<BookExportScope>('all');
-  const [bookOpen, setBookOpen] = useState<boolean>(false);
   const [bookTitle, setBookTitle] = useState<string>('ספר המתכונים המשפחתי שלי');
   const [copiedBook, setCopiedBook] = useState<boolean>(false);
 
@@ -505,13 +504,6 @@ export default function RecipeBookVault({
                 <option value="favorites">ייצוא: מועדפים</option>
               </select>
 
-              <button
-                type="button"
-                onClick={() => setBookOpen(!bookOpen)}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs shadow-xs cursor-pointer transition-all"
-              >
-                {bookOpen ? 'סגור ספר' : '📖 הוצא לספר'}
-              </button>
             </div>
           </div>
         </div>
@@ -1381,7 +1373,6 @@ export default function RecipeBookVault({
         )}
       </section>
 
-      {bookOpen && (
         <section className={'p-4 sm:p-6 rounded-3xl shadow-md border space-y-6 ' + surfaceClass}>
           <div
             style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
@@ -1677,7 +1668,6 @@ export default function RecipeBookVault({
             </div>
           )}
         </section>
-      )}
     </div>
   );
 }
