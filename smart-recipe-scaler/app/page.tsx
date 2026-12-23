@@ -241,6 +241,7 @@ export default function Home() {
   const [targetServings, setTargetServings] = useState<number>(4);
   const [scaleFactor, setScaleFactor] = useState<number>(1);
   const [customScale, setCustomScale] = useState<string>('1');
+  const [customScaleError, setCustomScaleError] = useState<string>('');
   const [dietMode, setDietMode] = useState<DietMode>('none');
   const [measureSystem, setMeasureSystem] = useState<MeasureSystem>('metric');
   const [convertToGrams, setConvertToGrams] = useState<boolean>(false);
@@ -250,6 +251,7 @@ export default function Home() {
 
   const applyCookScaleMultiplier = (val: number) => {
     if (!Number.isFinite(val) || val < 0.1 || val > 50) return;
+    setCustomScaleError('');
     setScaleFactor(val);
     setCustomScale(String(val));
     setTargetServings(Math.max(1, Math.round(originalServings * val)));
@@ -363,10 +365,24 @@ export default function Home() {
     };
   }, []);
 
-  // סנכרון מחלקת dark על אלמנט ה-HTML
+  // מצב כהה נשמר ברענון
+  const darkModeLoadedRef = React.useRef(false);
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('smart_recipe_dark_mode');
+      if (saved === '1') setDarkMode(true);
+      else if (saved === '0') setDarkMode(false);
+    } catch { /* התעלם */ }
+    darkModeLoadedRef.current = true;
+  }, []);
+
+  // סנכרון מחלקת dark על אלמנט ה-HTML + שמירה
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.classList.toggle('dark', darkMode);
+    }
+    if (darkModeLoadedRef.current) {
+      try { window.localStorage.setItem('smart_recipe_dark_mode', darkMode ? '1' : '0'); } catch { /* התעלם */ }
     }
   }, [darkMode]);
 
@@ -402,8 +418,16 @@ export default function Home() {
     window.addEventListener(BOOK_REMOTE_UPDATED_EVENT, handleRemoteBookUpdated);
     window.addEventListener(BOOK_SYNC_STATUS_EVENT, handleBookSyncStatus);
     const stopLiveBookSync = startLiveBookSync();
+    // מונה הספר במסך הבית: טעינה חוזרת קצרה אחרי ההפעלה כדי לא להיתקע על 0 במרוץ סנכרון
+    const reloadTimers = [300, 1000, 2500].map((ms) =>
+      setTimeout(() => {
+        const fresh = loadSavedRecipes();
+        setSavedRecipes((prev) => (fresh.length !== prev.length ? fresh : prev));
+      }, ms)
+    );
 
     return () => {
+      reloadTimers.forEach(clearTimeout);
       window.removeEventListener(BOOK_REMOTE_UPDATED_EVENT, handleRemoteBookUpdated);
       window.removeEventListener(BOOK_SYNC_STATUS_EVENT, handleBookSyncStatus);
       stopLiveBookSync();
@@ -586,6 +610,7 @@ export default function Home() {
     // ייבוא חדש תמיד נפתח ב-x1
     setScaleFactor(1);
     setCustomScale('1');
+    setCustomScaleError('');
     if (detectedServings && Number.isFinite(detectedServings) && detectedServings > 0) {
       const serv = Math.min(1000, Math.round(detectedServings));
       setOriginalServings(serv);
@@ -600,6 +625,9 @@ export default function Home() {
         !/^(?:-?\d|חצי|רבע|half)\b/i.test(cleanTitle) &&
         !/^(?:\d+(?:[.,]\d+)?\s*)?(?:גרם|כוסות?|כפות?|כפיות?|g|kg|ml|cups?|tbsp|tsp)\s+/i.test(cleanTitle)) {
       setRecipeName(cleanTitle);
+    } else if (label !== 'ארגון AI') {
+      // מתכון חדש בלי כותרת מזוהה: לא משאירים שם של מתכון קודם
+      setRecipeName('');
     }
 
     // בטלפון עבור אוטומטית לתצוגת המתכון המוכן לאחר חילוץ מוצלח
@@ -663,7 +691,7 @@ export default function Home() {
         body: JSON.stringify({ url: cleanUrl }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'Server extraction failed');
+      if (!res.ok) { const e = new Error(data?.error || 'Server extraction failed') as Error & { kind?: string }; e.kind = typeof data?.kind === 'string' ? data.kind : undefined; throw e; }
       return data;
     })();
 
@@ -683,7 +711,7 @@ export default function Home() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'Client relay parse failed');
+      if (!res.ok) { const e = new Error(data?.error || 'Client relay parse failed') as Error & { kind?: string }; e.kind = typeof data?.kind === 'string' ? data.kind : undefined; throw e; }
       return data;
     })();
 
@@ -691,7 +719,7 @@ export default function Home() {
       const data = await new Promise<Record<string, unknown>>((resolve, reject) => {
         let settled = false;
         let failures = 0;
-        let lastErr: unknown = null;
+        const errors: unknown[] = [];
 
         [serverFetchPromise, clientRelayPromise].forEach((p) => {
           p.then((val) => {
@@ -700,10 +728,15 @@ export default function Home() {
               resolve(val);
             }
           }).catch((err) => {
-            lastErr = err;
+            errors.push(err);
             failures += 1;
             if (!settled && failures === 2) {
-              reject(lastErr);
+              const preferred = errors.find((e) => {
+                const kind = (e as { kind?: string })?.kind;
+                const msg = e instanceof Error ? e.message : '';
+                return kind === 'not_found' || /לא נמצא מתכון/.test(msg);
+              }) || errors.find((e) => e instanceof Error && /[\u0590-\u05FF]/.test(e.message) && !/failed/i.test(e.message)) || errors[errors.length - 1];
+              reject(preferred);
             }
           });
         });
@@ -1532,28 +1565,12 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {appScreen === 'vault' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setAppScreen('cook');
-                }}
-                className={
-                  'px-3 sm:px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1.5 cursor-pointer shadow-xs ' +
-                  (darkMode
-                    ? 'bg-gradient-to-r from-orange-600 to-amber-600 border-orange-500 hover:from-orange-500 hover:to-amber-500 text-white'
-                    : 'bg-gradient-to-r from-orange-500 to-amber-500 border-orange-500 hover:from-orange-600 hover:to-amber-600 text-white')
-                }
-              >
-                <span>🍳</span>
-                <span>עריכת / שימוש במתכונים</span>
-              </button>
-            ) : (
+            {appScreen !== 'home' && (
               <button
                 type="button"
                 onClick={() => {
                   setCookingMode(false);
-                  setAppScreen('vault');
+                  setAppScreen('home');
                 }}
                 className={
                   'px-3 sm:px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all border flex items-center gap-1.5 cursor-pointer shadow-xs ' +
@@ -1562,8 +1579,8 @@ export default function Home() {
                     : 'bg-gradient-to-r from-indigo-600 to-violet-600 border-indigo-600 hover:from-indigo-700 hover:to-violet-700 text-white')
                 }
               >
-                <span>📚</span>
-                <span>לספר המתכונים</span>
+                <span>🏠</span>
+                <span>חזור לבית</span>
               </button>
             )}
 
@@ -2058,6 +2075,13 @@ export default function Home() {
                   <textarea
                     rows={deviceType === 'mobile' ? (mobilePane === 'both' ? 6 : 11) : 16}
                     value={unifiedRecipeText}
+                    onPaste={(e) => {
+                      if (!unifiedRecipeText.trim()) {
+                        const pasted = e.clipboardData.getData('text');
+                        const pastedTitle = cleanDetectedRecipeTitle(parseRecipeAndNotes(pasted).title || '');
+                        setRecipeName(pastedTitle);
+                      }
+                    }}
                     onChange={(e) => setUnifiedRecipeText(e.target.value)}
                     placeholder="התחל לכתוב או להדביק כאן את המתכון שלך...&#10;&#10;המערכת תפריד אוטומטית מצרכים, כלים נדרשים, הכנות מראש, שלבי הכנה והערות."
                     className={'w-full p-3.5 rounded-xl border text-xs sm:text-sm leading-relaxed ' + inputClass}
@@ -2301,7 +2325,10 @@ export default function Home() {
                                       (isChecked ? 'line-through' : '')
                                     }
                                   >
-                                    <span>{item.finalDisplayText}</span>
+                                    <span
+                                      dir={/[A-Za-z]/.test(item.finalDisplayText) && !/[\u0590-\u05FF]/.test(item.finalDisplayText) ? 'ltr' : undefined}
+                                      className={/[A-Za-z]/.test(item.finalDisplayText) && !/[\u0590-\u05FF]/.test(item.finalDisplayText) ? 'text-left' : undefined}
+                                    >{item.finalDisplayText}</span>
                                     {item.isOptional && (
                                       <span
                                         className={
@@ -2958,23 +2985,39 @@ export default function Home() {
                       })}
 
                       <input
-                        type="number"
-                        step="0.1"
-                        min="0.1"
-                        max="50"
+                        type="text"
+                        inputMode="decimal"
                         value={customScale}
                         onChange={(e) => {
-                          setCustomScale(e.target.value);
-                          const parsed = parseFloat(e.target.value);
-                          if (Number.isFinite(parsed) && parsed >= 0.1 && parsed <= 50) {
-                            setScaleFactor(parsed);
-    setTargetServings(Math.max(1, Math.round(originalServings * parsed)));
+                          // הקלדה בלבד, בלי החלה מיידית: 999 לא יהפוך ל-x9 בדרך
+                          if (/^-?\d*[.,]?\d*$/.test(e.target.value)) {
+                            setCustomScale(e.target.value);
+                            setCustomScaleError('');
                           }
                         }}
+                        onBlur={() => {
+                          const raw = customScale.trim().replace(',', '.');
+                          if (!raw || raw === '-' || raw === '.') { setCustomScale(String(scaleFactor)); return; }
+                          const parsed = parseFloat(raw);
+                          if (!Number.isFinite(parsed) || parsed <= 0) {
+                            setCustomScaleError('המכפיל חייב להיות גדול מ-0');
+                            return;
+                          }
+                          if (parsed < 0.1) { setCustomScaleError('המכפיל המינימלי הוא 0.1'); return; }
+                          if (parsed > 50) { setCustomScaleError('המכפיל המקסימלי הוא 50'); return; }
+                          setCustomScaleError('');
+                          setScaleFactor(parsed);
+                          setCustomScale(String(parsed));
+                          setTargetServings(Math.max(1, Math.round(originalServings * parsed)));
+                        }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                         aria-label="מכפיל מותאם אישית"
                         className={'w-16 px-2 py-1.5 rounded-xl border text-xs font-extrabold text-center ' + inputClass}
                       />
                     </div>
+                    {customScaleError && (
+                      <div className="text-[11px] font-bold text-red-500">{customScaleError}</div>
+                    )}
                   </div>
 
                   {/* 2. התאמה תזונתית */}
