@@ -29,6 +29,83 @@ interface RecipeBookVaultProps {
   darkMode: boolean;
 }
 
+
+// ===== עיטורי מהדורת הספר (SVG בקוד, לפי תמונות העיצוב) =====
+function LeafSprig({ className = '', flip = false }: { className?: string; flip?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 80 110"
+      aria-hidden="true"
+      className={className}
+      style={flip ? { transform: 'scaleX(-1)' } : undefined}
+      fill="none"
+    >
+      <path d="M40 108 C38 78 34 48 22 14" stroke="#14532d" strokeWidth="2" strokeLinecap="round" />
+      <path d="M38 84 C54 78 64 66 66 50 C52 54 42 66 38 84Z" stroke="#14532d" strokeWidth="1.8" fill="#eef6ee" />
+      <path d="M36 62 C20 58 12 46 12 32 C26 36 34 46 36 62Z" stroke="#14532d" strokeWidth="1.8" fill="#eef6ee" />
+      <path d="M32 40 C46 34 54 24 55 10 C42 14 34 24 32 40Z" stroke="#14532d" strokeWidth="1.8" fill="#eef6ee" />
+      <path d="M26 24 C14 20 8 12 8 3 C19 6 25 13 26 24Z" stroke="#14532d" strokeWidth="1.8" fill="#eef6ee" />
+      <circle cx="58" cy="78" r="6" fill="#f4a7b9" stroke="#14532d" strokeWidth="1.4" />
+      <circle cx="70" cy="64" r="4" fill="#2a9d8f" />
+      <circle cx="64" cy="90" r="3.5" fill="#2a9d8f" />
+      <circle cx="18" cy="74" r="3.5" fill="#f4a7b9" />
+    </svg>
+  );
+}
+
+function CornerOrnament({ className = '', style }: { className?: string; style?: React.CSSProperties }) {
+  return (
+    <svg viewBox="0 0 120 90" aria-hidden="true" className={className} style={style} fill="none">
+      <path d="M6 84 C30 70 58 44 104 12" stroke="#14532d" strokeWidth="2" strokeLinecap="round" />
+      <path d="M34 62 C48 62 58 54 62 42 C48 42 38 50 34 62Z" stroke="#14532d" strokeWidth="1.7" fill="#eef6ee" />
+      <path d="M58 42 C70 40 78 32 80 20 C68 22 60 30 58 42Z" stroke="#14532d" strokeWidth="1.7" fill="#eef6ee" />
+      <path d="M22 72 C24 58 20 48 12 40 C8 54 12 66 22 72Z" stroke="#14532d" strokeWidth="1.7" fill="#eef6ee" />
+      <circle cx="92" cy="34" r="6" fill="#f4a7b9" stroke="#14532d" strokeWidth="1.4" />
+      <circle cx="104" cy="22" r="4" fill="#2a9d8f" />
+      <circle cx="82" cy="52" r="3.5" fill="#2a9d8f" />
+      <circle cx="46" cy="76" r="3.5" fill="#f4a7b9" />
+    </svg>
+  );
+}
+
+function DotSeparator() {
+  return (
+    <div aria-hidden="true" className="flex items-center justify-center gap-2 py-1.5">
+      <span className="w-1.5 h-1.5 rounded-full bg-[#2a9d8f]" />
+      <span className="w-7 border-t border-[#14532d]/70" />
+      <span className="w-2 h-2 rounded-full bg-[#f4a7b9]" />
+      <span className="w-7 border-t border-[#14532d]/70" />
+      <span className="w-1.5 h-1.5 rounded-full bg-[#2a9d8f]" />
+    </div>
+  );
+}
+
+const BOOK_FRAME =
+  'relative bg-[#fdfaf1] text-[#173d2a] border-2 border-[#14532d] shadow-[inset_0_0_0_5px_#fdfaf1,inset_0_0_0_6.5px_#e8a2b4,inset_0_0_0_11px_#fdfaf1,inset_0_0_0_12.5px_#7fc8bc]';
+
+function recipeTags(rec: SavedRecipeItem): string[] {
+  const tags: string[] = [];
+  if (rec.category && rec.category !== 'כללי') tags.push(rec.category);
+  if (rec.subCategory && rec.subCategory !== 'כללי' && rec.subCategory !== rec.category)
+    tags.push(rec.subCategory);
+  if (rec.dietMode === 'gluten-free') tags.push('ללא גלוטן');
+  else if (rec.dietMode === 'vegan') tags.push('טבעוני');
+  tags.push(rec.targetServings + ' מנות');
+  if (rec.favorite) tags.push('מועדף ⭐');
+  return tags.slice(0, 3);
+}
+
+function splitNotes(steps: string[]): { steps: string[]; notes: string[] } {
+  const main: string[] = [];
+  const notes: string[] = [];
+  for (const st of steps) {
+    const m = st.match(/^(?:הערה|הערות|טיפ|note|notes)\s*[:\-]\s*(.+)$/i);
+    if (m) notes.push(m[1]);
+    else main.push(st);
+  }
+  return { steps: main, notes };
+}
+
 export default function RecipeBookVault({
   savedRecipes,
   onSaveCurrentRecipe,
@@ -59,7 +136,7 @@ export default function RecipeBookVault({
 
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [exportScope, setExportScope] = useState<BookExportScope>('all');
-  const [bookTitle, setBookTitle] = useState<string>('ספר המתכונים המשפחתי שלי');
+  const [bookTitle, setBookTitle] = useState<string>('ספר המתכונים של משפחת קרליבך');
   // מסך הספר נפתח במהדורת הספר בלבד; חלק הניהול/עריכה מוסתר עד לחיצה על הכפתור
   const [isEditingRecipes, setIsEditingRecipes] = useState<boolean>(false);
   const [copiedBook, setCopiedBook] = useState<boolean>(false);
@@ -417,7 +494,7 @@ export default function RecipeBookVault({
   const buildBookPlainText = () => {
     if (sheets.length === 0) return 'אין מתכונים תואמים להצגה בספר המתכונים.';
     const lines: string[] = [
-      '📖 ' + (bookTitle.trim() || 'ספר המתכונים שלי'),
+      '📖 ' + (bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'),
       'עמוד 1 — כריכה ותוכן עניינים | גודל עמוד קבוע: ' +
         FIXED_PAGE_CAPACITY_LINES +
         ' שורות | תאריך: ' +
@@ -1388,121 +1465,104 @@ export default function RecipeBookVault({
       )}
 
       {!isEditingRecipes && (
-        <section className={'p-4 sm:p-6 rounded-3xl shadow-md border space-y-6 ' + surfaceClass}>
+        <section dir="rtl" className="space-y-6">
+          {/* ===== דף ראשי / כריכה (תמונה 2) ===== */}
           <div
             style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
-            className={
-              'p-4 sm:p-6 rounded-2xl border space-y-4 ' +
-              (darkMode
-                ? 'bg-gradient-to-b from-amber-500/15 to-slate-900 border-amber-500/30'
-                : 'bg-gradient-to-b from-amber-50 to-white border-amber-200')
-            }
+            className={BOOK_FRAME + ' rounded-[28px] px-6 py-10 sm:px-12 sm:py-14 min-h-[560px] sm:min-h-[720px] flex flex-col'}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-amber-600">
-              <span>
-                מהדורת ספר מתכונים • גודל עמוד קבוע ({FIXED_PAGE_CAPACITY_LINES} שורות לעמוד)
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15">עמוד 1</span>
+            <CornerOrnament className="absolute top-3 right-3 w-24 sm:w-36 opacity-90" />
+            <CornerOrnament className="absolute top-3 left-3 w-24 sm:w-36 opacity-90" style={{ transform: 'scaleX(-1)' }} />
+            <CornerOrnament className="absolute bottom-3 right-3 w-24 sm:w-36 opacity-90" style={{ transform: 'scaleY(-1)' }} />
+            <CornerOrnament className="absolute bottom-3 left-3 w-24 sm:w-36 opacity-90" style={{ transform: 'scale(-1,-1)' }} />
+            <div className="flex-1 flex items-center justify-center py-16">
+              <div className="relative border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] px-6 py-10 sm:px-16 sm:py-14 text-center max-w-xl w-full mx-4">
+                <LeafSprig className="absolute -top-10 -right-6 w-12 sm:w-16" />
+                <LeafSprig className="absolute -bottom-10 -left-6 w-12 sm:w-16" flip />
+                <h2 className="text-3xl sm:text-5xl font-black leading-snug text-[#14532d]">
+                  {bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}
+                </h2>
+                <DotSeparator />
+                <p className="text-xs sm:text-sm text-[#14532d]/75">
+                  {recipesForBook.length} מתכונים • תאריך הפקה: {generatedDateLabel} • מידות:{' '}
+                  {measureSystem === 'us' ? 'אמריקאיות (cup / tbsp / oz)' : 'מטריות / ישראליות'}
+                </p>
+              </div>
             </div>
+            <div className="text-center text-[11px] text-[#14532d]/60">עמוד 1</div>
+          </div>
 
-            <div className="text-center space-y-1.5 py-2">
-              <h2 className="text-xl sm:text-3xl font-black">
-                {bookTitle.trim() || 'ספר המתכונים שלי'}
-              </h2>
-              <p className={mutedClass + ' text-xs'}>
-                תאריך הפקה: {generatedDateLabel} • {recipesForBook.length} מתכונים • {sheets.length}{' '}
-                עמודי תוכן • מידות:{' '}
-                {measureSystem === 'us' ? 'אמריקאיות (cup / tbsp / oz)' : 'מטריות / ישראליות'}
-              </p>
-            </div>
-
-            {toc.length > 0 && (
-              <div
-                className={
-                  'p-4 rounded-xl border space-y-3 ' +
-                  (darkMode ? 'bg-slate-900/80 border-slate-700' : 'bg-white border-amber-200/80')
-                }
-              >
-                <div className="flex items-center justify-between">
-                  <h3 className="font-bold text-base">תוכן עניינים</h3>
-                  <span className={mutedClass + ' text-xs'}>עמוד 1</span>
-                </div>
-
-                <div className="space-y-3">
+          {/* ===== תוכן עניינים ===== */}
+          {toc.length > 0 && (
+            <div
+              style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
+              className={BOOK_FRAME + ' rounded-[28px] px-6 py-8 sm:px-12 sm:py-10'}
+            >
+              <CornerOrnament className="absolute top-3 right-3 w-20 sm:w-28 opacity-80" />
+              <CornerOrnament className="absolute bottom-3 left-3 w-20 sm:w-28 opacity-80" style={{ transform: 'scale(-1,-1)' }} />
+              <div className="relative">
+                <h3 className="text-center text-2xl sm:text-3xl font-black text-[#14532d]">תוכן עניינים</h3>
+                <DotSeparator />
+                <div className="space-y-4 mt-4">
                   {toc.map((cat) => (
-                    <div
-                      key={cat.category}
-                      className="space-y-1.5 border-b border-stone-500/15 pb-2.5 last:border-b-0 last:pb-0"
-                    >
-                      <div className="flex items-center justify-between">
+                    <div key={cat.category} className="space-y-2">
+                      <div className="flex items-baseline justify-between gap-3 border-b border-dotted border-[#14532d]/40 pb-1">
                         <button
                           type="button"
                           onClick={() => scrollToSection(cat.categoryDomId)}
-                          className="font-bold text-sm text-amber-600 hover:underline cursor-pointer text-right"
+                          className="font-black text-base sm:text-lg text-[#14532d] hover:underline cursor-pointer text-right"
                         >
                           {cat.category}
                         </button>
-                        <span className="text-xs font-bold text-amber-600">
-                          עמוד {cat.categoryPage}
-                        </span>
+                        <span className="text-xs font-bold text-[#b3546e] shrink-0">עמוד {cat.categoryPage}</span>
                       </div>
-
-                      <ul className="space-y-1.5 pr-3 text-xs">
-                        {cat.subCategories.map((sub) => (
-                          <li key={sub.subCategory} className="space-y-1">
-                            <div className="flex items-center justify-between">
-                              <button
-                                type="button"
-                                onClick={() => scrollToSection(sub.subDomId)}
-                                className="font-semibold hover:underline cursor-pointer text-right"
-                              >
-                                {sub.subCategory} ({sub.recipes.length})
-                              </button>
-                              <span className={mutedClass + ' font-medium'}>
-                                עמוד {sub.subPage}
-                              </span>
-                            </div>
-
-                            <ul className="pr-4 space-y-0.5">
-                              {sub.recipes.map((r) => (
-                                <li
-                                  key={r.id}
-                                  className="flex items-center justify-between text-[11px]"
+                      {cat.subCategories.map((sub) => (
+                        <div key={sub.subCategory} className="space-y-1 pr-3">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <button
+                              type="button"
+                              onClick={() => scrollToSection(sub.subDomId)}
+                              className="font-bold text-sm hover:underline cursor-pointer text-right"
+                            >
+                              {sub.subCategory} ({sub.recipes.length})
+                            </button>
+                            <span className="text-[11px] text-[#14532d]/60 shrink-0">עמוד {sub.subPage}</span>
+                          </div>
+                          <ul className="pr-4 space-y-0.5">
+                            {sub.recipes.map((r) => (
+                              <li key={r.id} className="flex items-baseline justify-between gap-3 text-[13px]">
+                                <button
+                                  type="button"
+                                  onClick={() => scrollToSection(r.domId)}
+                                  className="hover:underline cursor-pointer text-right text-[#173d2a]/85"
                                 >
-                                  <button
-                                    type="button"
-                                    onClick={() => scrollToSection(r.domId)}
-                                    className={
-                                      mutedClass + ' hover:underline cursor-pointer text-right'
-                                    }
-                                  >
-                                    {r.favorite ? '⭐ ' : ''}
-                                    {r.title}
-                                  </button>
-                                  <span className={mutedClass}>עמוד {r.pageNumber}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </li>
-                        ))}
-                      </ul>
+                                  {r.favorite ? '⭐ ' : ''}
+                                  {r.title}
+                                </button>
+                                <span className="flex-1 border-b border-dotted border-[#14532d]/30 mx-1" />
+                                <span className="text-[11px] text-[#14532d]/60 shrink-0">{r.pageNumber}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
                     </div>
                   ))}
                 </div>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-500/20 pb-4">
-            <span className={mutedClass + ' text-xs'}>
-              גודל עמוד קבוע ({FIXED_PAGE_CAPACITY_LINES} שורות) • גלישה אוטומטית לעמוד הבא וכלל שבר בין מתכונים
+          {/* ===== סרגל פעולות ===== */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-[#14532d]/70">
+              גודל עמוד קבוע ({FIXED_PAGE_CAPACITY_LINES} שורות) • גלישה אוטומטית לעמוד הבא
             </span>
-
             <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={handleCopyBookText}
-                className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-xs cursor-pointer"
+                className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 hover:to-teal-600 text-white font-extrabold text-xs cursor-pointer"
               >
                 {copiedBook ? 'הספר הועתק!' : 'העתק טקסט ספר'}
               </button>
@@ -1510,7 +1570,7 @@ export default function RecipeBookVault({
                 type="button"
                 onClick={() =>
                   downloadStructuredRecipeBookPdf({
-                    bookTitle: bookTitle.trim() || 'ספר המתכונים שלי',
+                    bookTitle: bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך',
                     dateLabel: generatedDateLabel,
                     scopeLabel:
                       exportScope === 'all'
@@ -1523,20 +1583,16 @@ export default function RecipeBookVault({
                     toc,
                   })
                 }
-                className={
-                  'px-3.5 py-2.5 rounded-xl text-xs font-bold border cursor-pointer ' +
-                  (darkMode
-                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
-                    : 'bg-stone-100 border-stone-200 text-stone-800 hover:bg-stone-200')
-                }
+                className="px-3.5 py-2.5 rounded-xl text-xs font-bold border border-[#14532d]/40 bg-[#fdfaf1] text-[#14532d] hover:bg-[#f3ecd9] cursor-pointer"
               >
                 הורד PDF מסודר
               </button>
             </div>
           </div>
 
+          {/* ===== עמודי הספר ===== */}
           {sheets.length === 0 ? (
-            <div className={mutedClass + ' text-sm py-6 text-center'}>
+            <div className={BOOK_FRAME + ' rounded-[28px] px-6 py-14 text-center text-sm'}>
               אין מתכונים להצגה עבור הבחירה הנוכחית.
             </div>
           ) : (
@@ -1546,137 +1602,175 @@ export default function RecipeBookVault({
                   sheet.blocks.length === 1 &&
                   (sheet.blocks[0].kind === 'category-banner' ||
                     sheet.blocks[0].kind === 'subcategory-banner');
-                const recipeBlocks = sheet.blocks.filter((b) => b.kind === 'recipe-part');
+
+                if (isBannerSheet) {
+                  const banner = sheet.blocks[0];
+                  return (
+                    <div
+                      key={sheet.pageNumber}
+                      id={banner.domId}
+                      style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
+                      className={BOOK_FRAME + ' rounded-[28px] px-6 py-12 sm:px-12 min-h-[480px] sm:min-h-[640px] flex flex-col'}
+                    >
+                      <CornerOrnament className="absolute top-3 right-3 w-24 sm:w-32 opacity-90" />
+                      <CornerOrnament className="absolute top-3 left-3 w-24 sm:w-32 opacity-90" style={{ transform: 'scaleX(-1)' }} />
+                      <CornerOrnament className="absolute bottom-3 right-3 w-24 sm:w-32 opacity-90" style={{ transform: 'scaleY(-1)' }} />
+                      <CornerOrnament className="absolute bottom-3 left-3 w-24 sm:w-32 opacity-90" style={{ transform: 'scale(-1,-1)' }} />
+                      <div className="flex-1 flex flex-col items-center justify-center text-center px-4 space-y-3">
+                        <div className="text-xs tracking-widest font-bold text-[#b3546e]">
+                          {banner.kind === 'category-banner'
+                            ? 'קטגוריה ראשית'
+                            : banner.category}
+                        </div>
+                        <div className="relative border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] px-8 py-8 sm:px-14">
+                          <LeafSprig className="absolute -top-9 -right-5 w-11" />
+                          <LeafSprig className="absolute -bottom-9 -left-5 w-11" flip />
+                          <h3 className="text-3xl sm:text-5xl font-black text-[#14532d]">{banner.title}</h3>
+                        </div>
+                        <DotSeparator />
+                        <p className="text-sm text-[#14532d]/75">{banner.recipeCount || 0} מתכונים בחלק זה</p>
+                      </div>
+                      <div className="flex justify-between text-[11px] text-[#14532d]/60">
+                        <span>{bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}</span>
+                        <span className="font-bold">עמוד {sheet.pageNumber}</span>
+                      </div>
+                    </div>
+                  );
+                }
 
                 return (
-                  <div
-                    key={sheet.pageNumber}
-                    style={{
-                      width: '100%',
-                      maxWidth: '720px',
-                      aspectRatio: '210 / 297',
-                      pageBreakAfter: 'always',
-                      breakAfter: 'page',
-                    }}
-                    className={
-                      'mx-auto p-4 sm:p-6 rounded-2xl border flex flex-col justify-between overflow-hidden ' +
-                      (darkMode
-                        ? 'bg-slate-800/40 border-slate-700'
-                        : 'bg-stone-50/70 border-stone-300')
-                    }
-                  >
-                    <div className="flex items-center justify-between border-b border-stone-500/20 pb-2 text-xs shrink-0">
-                      <span className="font-bold text-amber-600">עמוד {sheet.pageNumber}</span>
-                      <span className={mutedClass + ' font-mono text-[11px]'}>
-                        דף PDF (A4) • {sheet.usedLines}/{sheet.capacity} שורות ({sheet.fillFraction})
-                      </span>
-                    </div>
+                  <div key={sheet.pageNumber} className="space-y-6">
+                    {sheet.blocks.map((blk, bIdx) => {
+                      if (blk.kind !== 'recipe-part' || !blk.recipe) return null;
+                      const rec = blk.recipe;
+                      const factor =
+                        rec.originalServings > 0 ? rec.targetServings / rec.originalServings : 1;
+                      const ings = (blk.ingredients || []).map((l) =>
+                        l.startsWith('###')
+                          ? l
+                          : parseAndScaleLine(l, factor, rec.dietMode, rec.convertToGrams, measureSystem)
+                              .displayText
+                      );
+                      const { steps, notes } = splitNotes(blk.steps || []);
+                      const tags = recipeTags(rec);
+                      while (tags.length < 3) tags.push('');
 
-                    {isBannerSheet ? (
-                      <div
-                        id={sheet.blocks[0].domId}
-                        className="flex-1 flex flex-col items-center justify-center text-center px-4 sm:px-6 space-y-4"
-                      >
-                        <div className="text-xs uppercase tracking-widest font-bold text-amber-600">
-                          {sheet.blocks[0].kind === 'category-banner'
-                            ? 'קטגוריה ראשית • עמוד ' + sheet.blocks[0].pageNumber
-                            : sheet.blocks[0].category + ' • עמוד ' + sheet.blocks[0].pageNumber}
-                        </div>
-                        <h3
-                          className={
-                            sheet.blocks[0].kind === 'category-banner'
-                              ? 'text-3xl sm:text-5xl font-extrabold text-amber-600'
-                              : 'text-2xl sm:text-4xl font-bold'
-                          }
+                      return (
+                        <article
+                          key={blk.domId + '-' + bIdx}
+                          id={blk.domId}
+                          style={{ pageBreakAfter: 'always', breakAfter: 'page' }}
+                          className={BOOK_FRAME + ' rounded-[28px] px-5 py-7 sm:px-10 sm:py-9'}
                         >
-                          {sheet.blocks[0].title}
-                        </h3>
-                        <p className={mutedClass + ' text-sm'}>
-                          {sheet.blocks[0].recipeCount || 0} מתכונים בחלק זה
-                        </p>
-                      </div>
-                    ) : (
-                      <div
-                        className={
-                          'flex-1 my-3 overflow-hidden ' +
-                          (recipeBlocks.length > 1
-                            ? 'grid grid-cols-1 sm:grid-cols-2 gap-3 content-start'
-                            : 'space-y-3')
-                        }
-                      >
-                        {sheet.blocks.map((blk, bIdx) => {
-                          if (blk.kind === 'recipe-part' && blk.recipe) {
-                            const rec = blk.recipe;
-                            const factor =
-                              rec.originalServings > 0
-                                ? rec.targetServings / rec.originalServings
-                                : 1;
-                            const ings = (blk.ingredients || []).map(
-                              (l) =>
-                                parseAndScaleLine(
-                                  l,
-                                  factor,
-                                  rec.dietMode,
-                                  rec.convertToGrams,
-                                  measureSystem
-                                ).displayText
-                            );
-                            const steps = blk.steps || [];
+                          <CornerOrnament className="absolute top-2 right-2 w-16 sm:w-20 opacity-70 pointer-events-none" />
+                          <CornerOrnament className="absolute top-2 left-2 w-16 sm:w-20 opacity-70 pointer-events-none" style={{ transform: 'scaleX(-1)' }} />
 
-                            return (
-                              <article
-                                key={blk.domId + '-' + bIdx}
-                                id={blk.domId}
-                                className={
-                                  'p-3.5 rounded-xl border space-y-1.5 ' +
-                                  (darkMode
-                                    ? 'bg-slate-900 border-slate-800'
-                                    : 'bg-white border-stone-200')
-                                }
+                          {/* שם המתכון במסגרת גדולה */}
+                          <div className="relative mx-auto max-w-2xl border-2 border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4] px-6 py-5 sm:py-6 text-center">
+                            <LeafSprig className="absolute top-1/2 -translate-y-1/2 -right-12 w-10 hidden md:block" />
+                            <LeafSprig className="absolute top-1/2 -translate-y-1/2 -left-12 w-10 hidden md:block" flip />
+                            <h4 className="text-2xl sm:text-4xl font-black text-[#14532d] leading-snug">
+                              {rec.favorite ? '⭐ ' : ''}
+                              {rec.title}
+                              {blk.isContinuation ? ' (המשך)' : ''}
+                            </h4>
+                          </div>
+
+                          {/* שלושה מלבני תגיות */}
+                          <div className="grid grid-cols-3 gap-2 sm:gap-3 mt-4">
+                            {tags.map((tag, i) => (
+                              <div
+                                key={i}
+                                className="border border-[#14532d] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4] px-2 py-2.5 text-center text-[12px] sm:text-sm font-bold text-[#14532d] min-h-[42px] flex items-center justify-center"
                               >
-                                <div className="flex items-center justify-between gap-2">
-                                  <h5 className="font-bold text-sm">
-                                    {rec.favorite ? '⭐ ' : ''}
-                                    {rec.title}
-                                    {blk.isContinuation ? ' (המשך)' : ''}
-                                  </h5>
-                                  <span className={mutedClass + ' text-[11px] shrink-0'}>
-                                    {rec.targetServings} מנות • עמוד {blk.pageNumber}
-                                  </span>
+                                {tag}
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* גוף: מימין שלבים, משמאל חומרים */}
+                          <div className="mt-5 flex flex-col md:grid md:grid-cols-[1.55fr_1fr] md:gap-0">
+                            <div className="order-2 md:order-1 md:pl-6">
+                              <h5 className="font-black text-base text-[#14532d] mb-1">אופן ההכנה</h5>
+                              {steps.length === 0 ? (
+                                <div className="border-b border-[#14532d]/25 py-2 text-sm text-[#14532d]/50">—</div>
+                              ) : (
+                                steps.map((st, i) => (
+                                  <React.Fragment key={i}>
+                                    {i > 0 && i % 4 === 0 && <DotSeparator />}
+                                    <div className="flex gap-2 border-b border-[#14532d]/25 py-2 text-[14px] sm:text-[15px] leading-relaxed">
+                                      <span className="font-black text-[#b3546e] shrink-0">{i + 1}.</span>
+                                      <span>{st}</span>
+                                    </div>
+                                  </React.Fragment>
+                                ))
+                              )}
+                            </div>
+
+                            <div className="order-1 md:order-2 md:border-r md:border-[#14532d]/50 md:pr-6 mb-5 md:mb-0">
+                              <h5 className="font-black text-base text-[#14532d] mb-1">החומרים</h5>
+                              {ings.length === 0 ? (
+                                <div className="border-b border-[#14532d]/25 py-2 text-sm text-[#14532d]/50">—</div>
+                              ) : (
+                                ings.map((line, i) =>
+                                  line.startsWith('###') ? (
+                                    <div
+                                      key={i}
+                                      className="pt-3 pb-1 font-black text-sm text-[#b3546e]"
+                                    >
+                                      {line.replace(/^###\s*/, '')}
+                                    </div>
+                                  ) : (
+                                    <div
+                                      key={i}
+                                      className="flex items-baseline gap-2 border-b border-[#14532d]/25 py-2 text-[14px] sm:text-[15px] leading-relaxed"
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className={
+                                          'inline-block w-3 h-3 rounded-full border-[1.5px] shrink-0 translate-y-0.5 ' +
+                                          (i % 2 === 0
+                                            ? 'border-[#2a9d8f] bg-[#2a9d8f]/30'
+                                            : 'border-[#e8a2b4]')
+                                        }
+                                      />
+                                      <span>{line}</span>
+                                    </div>
+                                  )
+                                )
+                              )}
+                            </div>
+                          </div>
+
+                          {/* הערות */}
+                          <div className="relative mt-6 border border-[#14532d] px-4 py-3 sm:px-6">
+                            <LeafSprig className="absolute bottom-1 left-2 w-9 opacity-80 pointer-events-none" flip />
+                            <h5 className="font-black text-sm text-[#14532d]">הערות</h5>
+                            {notes.length > 0 ? (
+                              notes.map((n, i) => (
+                                <div
+                                  key={i}
+                                  className="border-b border-dashed border-[#14532d]/35 py-1.5 text-[14px] leading-relaxed"
+                                >
+                                  {n}
                                 </div>
+                              ))
+                            ) : (
+                              <>
+                                <div className="border-b border-dashed border-[#14532d]/35 py-3" />
+                                <div className="border-b border-dashed border-[#14532d]/35 py-3" />
+                                <div className="border-b border-dashed border-[#14532d]/35 py-3" />
+                              </>
+                            )}
+                          </div>
 
-                                {ings.length > 0 && (
-                                  <ul className="list-disc list-inside text-[11px] space-y-0.5">
-                                    {ings.map((line, i) => (
-                                      <li key={i}>{line}</li>
-                                    ))}
-                                  </ul>
-                                )}
-
-                                {steps.length > 0 && (
-                                  <ol className="list-decimal list-inside text-[11px] space-y-0.5">
-                                    {steps.map((st, i) => (
-                                      <li key={i}>{st}</li>
-                                    ))}
-                                  </ol>
-                                )}
-                              </article>
-                            );
-                          }
-                          return null;
-                        })}
-                      </div>
-                    )}
-
-                    <div
-                      className={
-                        mutedClass +
-                        ' pt-2 border-t border-stone-500/15 text-[11px] flex justify-between shrink-0'
-                      }
-                    >
-                      <span>{bookTitle.trim() || 'ספר המתכונים שלי'}</span>
-                      <span className="font-bold">עמוד {sheet.pageNumber}</span>
-                    </div>
+                          <div className="flex justify-between text-[11px] text-[#14532d]/60 mt-4">
+                            <span>{bookTitle.trim() || 'ספר המתכונים של משפחת קרליבך'}</span>
+                            <span className="font-bold">עמוד {blk.pageNumber}</span>
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
                 );
               })}

@@ -1,5 +1,13 @@
-import { BookPageSheet, TocEntry, FIXED_PAGE_CAPACITY_LINES } from '@/lib/recipeBook';
+import { BookPageSheet, TocEntry, SavedRecipeItem } from '@/lib/recipeBook';
 import { parseAndScaleLine, MeasureSystem } from '@/lib/recipeEngine';
+
+// ===== סגנון מהדורת הספר: שמנת, ירוק כהה, ורוד וטורקיז =====
+const CREAM = '#fdfaf1';
+const GREEN = '#14532d';
+const INK = '#173d2a';
+const PINK = '#e8a2b4';
+const PINK_DARK = '#b3546e';
+const TEAL = '#2a9d8f';
 
 function wrapHebrewLine(
   ctx: CanvasRenderingContext2D,
@@ -9,7 +17,7 @@ function wrapHebrewLine(
 ): string[] {
   ctx.save();
   if (font) ctx.font = font;
-  const safeMaxWidth = Math.max(120, maxWidth - 28);
+  const safeMaxWidth = Math.max(80, maxWidth - 10);
   const words = text.split(/\s+/).filter(Boolean);
   if (words.length === 0) {
     ctx.restore();
@@ -17,7 +25,6 @@ function wrapHebrewLine(
   }
   const lines: string[] = [];
   let current = '';
-
   for (const word of words) {
     const candidate = current ? current + ' ' + word : word;
     if (ctx.measureText(candidate).width > safeMaxWidth && current) {
@@ -51,12 +58,140 @@ function drawAlignedLine(
   ctx.restore();
 }
 
-interface DrawLineItem {
-  text: string;
-  font: string;
-  color: string;
-  lineHeight: number;
-  indentPx?: number;
+function drawLeaf(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  len: number,
+  angle: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(len * 0.55, -len * 0.34, len, 0);
+  ctx.quadraticCurveTo(len * 0.55, len * 0.34, 0, 0);
+  ctx.fillStyle = '#eef6ee';
+  ctx.fill();
+  ctx.strokeStyle = GREEN;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSprig(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  flipX: boolean,
+  flipY: boolean
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale((flipX ? -1 : 1) * scale, (flipY ? -1 : 1) * scale);
+  ctx.strokeStyle = GREEN;
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 130);
+  ctx.quadraticCurveTo(6, 70, 34, 8);
+  ctx.stroke();
+  drawLeaf(ctx, 4, 104, 52, -0.55);
+  drawLeaf(ctx, 10, 76, 48, Math.PI + 0.5);
+  drawLeaf(ctx, 20, 48, 44, -0.7);
+  drawLeaf(ctx, 30, 24, 38, Math.PI + 0.65);
+  const berry = (bx: number, by: number, r: number, color: string) => {
+    ctx.beginPath();
+    ctx.arc(bx, by, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = GREEN;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  };
+  berry(62, 96, 10, '#f4a7b9');
+  berry(80, 76, 7, TEAL);
+  berry(70, 116, 6, TEAL);
+  berry(-24, 92, 6, '#f4a7b9');
+  ctx.restore();
+}
+
+function drawPageFrame(ctx: CanvasRenderingContext2D, widthPx: number, heightPx: number): void {
+  ctx.fillStyle = CREAM;
+  ctx.fillRect(0, 0, widthPx, heightPx);
+  const frame = (inset: number, color: string, width: number) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.roundRect(inset, inset, widthPx - inset * 2, heightPx - inset * 2, 26);
+    ctx.stroke();
+    ctx.restore();
+  };
+  frame(26, GREEN, 3.5);
+  frame(38, PINK, 2);
+  frame(50, TEAL, 2);
+  // נקודות פינה
+  for (const [cx, cy] of [
+    [18, 18],
+    [widthPx - 18, 18],
+    [18, heightPx - 18],
+    [widthPx - 18, heightPx - 18],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+    ctx.fillStyle = GREEN;
+    ctx.fill();
+  }
+}
+
+function drawDotSeparator(ctx: CanvasRenderingContext2D, cx: number, y: number): void {
+  ctx.save();
+  ctx.strokeStyle = GREEN;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(cx - 62, y);
+  ctx.lineTo(cx - 16, y);
+  ctx.moveTo(cx + 16, y);
+  ctx.lineTo(cx + 62, y);
+  ctx.stroke();
+  const dot = (x: number, r: number, color: string) => {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  };
+  dot(cx - 76, 5, TEAL);
+  dot(cx, 7, '#f4a7b9');
+  dot(cx + 76, 5, TEAL);
+  ctx.restore();
+}
+
+function recipeTags(rec: SavedRecipeItem): string[] {
+  const tags: string[] = [];
+  if (rec.category && rec.category !== 'כללי') tags.push(rec.category);
+  if (rec.subCategory && rec.subCategory !== 'כללי' && rec.subCategory !== rec.category)
+    tags.push(rec.subCategory);
+  if (rec.dietMode === 'gluten-free') tags.push('ללא גלוטן');
+  else if (rec.dietMode === 'vegan') tags.push('טבעוני');
+  tags.push(rec.targetServings + ' מנות');
+  if (rec.favorite) tags.push('מועדף ★');
+  const out = tags.slice(0, 3);
+  while (out.length < 3) out.push('');
+  return out;
+}
+
+function splitNotes(steps: string[]): { steps: string[]; notes: string[] } {
+  const main: string[] = [];
+  const notes: string[] = [];
+  for (const st of steps) {
+    const m = st.match(/^(?:הערה|הערות|טיפ|note|notes)\s*[:\-]\s*(.+)$/i);
+    if (m) notes.push(m[1]);
+    else main.push(st);
+  }
+  return { steps: main, notes };
 }
 
 function renderPagesToJpegDataUrls(params: {
@@ -71,163 +206,138 @@ function renderPagesToJpegDataUrls(params: {
 
   const widthPx = 1190;
   const heightPx = 1684;
-  const marginX = 52;
+  const marginX = 92;
   const contentWidth = widthPx - marginX * 2;
   const rightEdge = widthPx - marginX;
   const centerX = widthPx / 2;
+  const bottomLimit = heightPx - 110;
 
   const pageCanvases: HTMLCanvasElement[] = [];
 
-  const createPageCanvas = (pageNum: number, subtitle: string) => {
+  const createPage = (footerPage?: number) => {
     const canvas = document.createElement('canvas');
     canvas.width = widthPx;
     canvas.height = heightPx;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, widthPx, heightPx);
-
-    drawAlignedLine(
-      ctx,
-      'עמוד ' + pageNum + ' • ' + subtitle,
-      rightEdge,
-      34,
-      'bold 20px Arial, sans-serif',
-      '#d97706',
-      'right'
-    );
-
-    ctx.strokeStyle = '#e5e7eb';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(marginX, 66);
-    ctx.lineTo(rightEdge, 66);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(marginX, heightPx - 66);
-    ctx.lineTo(rightEdge, heightPx - 66);
-    ctx.stroke();
-
-    drawAlignedLine(
-      ctx,
-      bookTitle,
-      rightEdge,
-      heightPx - 50,
-      '18px Arial, sans-serif',
-      '#6b7280',
-      'right'
-    );
-    drawAlignedLine(
-      ctx,
-      'עמוד ' + pageNum,
-      marginX + 60,
-      heightPx - 50,
-      'bold 18px Arial, sans-serif',
-      '#374151',
-      'left'
-    );
-
+    drawPageFrame(ctx, widthPx, heightPx);
+    if (footerPage !== undefined) {
+      drawAlignedLine(ctx, bookTitle, rightEdge, heightPx - 88, '19px Arial, sans-serif', '#5b7a68', 'right');
+      drawAlignedLine(ctx, 'עמוד ' + footerPage, marginX + 70, heightPx - 88, 'bold 19px Arial, sans-serif', GREEN, 'left');
+    }
     return { canvas, ctx };
   };
 
-  // עמוד 1: כריכה ותוכן עניינים
-  const cover = createPageCanvas(
-    1,
-    'גודל עמוד קבוע (' + FIXED_PAGE_CAPACITY_LINES + ' שורות לעמוד)'
-  );
+  const framedTitle = (
+    ctx: CanvasRenderingContext2D,
+    title: string,
+    cy: number,
+    fontSize: number,
+    boxWidth: number
+  ) => {
+    const font = 'bold ' + fontSize + 'px Arial, sans-serif';
+    const lines = wrapHebrewLine(ctx, title, boxWidth - 90, font);
+    const lineHeight = fontSize * 1.35;
+    const boxHeight = lines.length * lineHeight + 84;
+    const x = centerX - boxWidth / 2;
+    const y = cy - boxHeight / 2;
+    ctx.save();
+    ctx.strokeStyle = GREEN;
+    ctx.lineWidth = 3.5;
+    ctx.strokeRect(x, y, boxWidth, boxHeight);
+    ctx.strokeStyle = PINK;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 10, y + 10, boxWidth - 20, boxHeight - 20);
+    ctx.restore();
+    drawSprig(ctx, x + boxWidth - 6, y - 66, 0.62, false, false);
+    drawSprig(ctx, x + 6, y + boxHeight + 66, 0.62, true, true);
+    let ty = y + 42;
+    for (const line of lines) {
+      drawAlignedLine(ctx, line, centerX, ty, font, GREEN, 'center');
+      ty += lineHeight;
+    }
+    return boxHeight;
+  };
+
+  // ===== כריכה (תמונה 2) =====
+  const cover = createPage(1);
   if (cover) {
     const { canvas, ctx } = cover;
-    let y = 90;
-
+    drawSprig(ctx, marginX + 6, 86, 1.05, false, false);
+    drawSprig(ctx, widthPx - marginX - 6, 86, 1.05, true, false);
+    drawSprig(ctx, marginX + 6, heightPx - 86, 1.05, false, true);
+    drawSprig(ctx, widthPx - marginX - 6, heightPx - 86, 1.05, true, true);
+    const h = framedTitle(ctx, bookTitle, heightPx / 2 - 40, 62, 760);
+    drawDotSeparator(ctx, centerX, heightPx / 2 - 40 + h / 2 + 58);
     drawAlignedLine(
       ctx,
-      bookTitle,
+      'תאריך הפקה: ' + dateLabel + ' • היקף: ' + scopeLabel + ' • מידות: ' +
+        (measureSystem === 'us' ? 'אמריקאיות' : 'מטריות / ישראליות'),
       centerX,
-      y,
-      'bold 44px Arial, sans-serif',
-      '#111827',
+      heightPx / 2 - 40 + h / 2 + 92,
+      '22px Arial, sans-serif',
+      '#4c6b58',
       'center'
     );
-    y += 56;
-    drawAlignedLine(
-      ctx,
-      'תאריך: ' +
-        dateLabel +
-        ' | היקף: ' +
-        scopeLabel +
-        ' | מידות: ' +
-        (measureSystem === 'us' ? 'אמריקאיות' : 'מטריות'),
-      centerX,
-      y,
-      '20px Arial, sans-serif',
-      '#4b5563',
-      'center'
-    );
-    y += 44;
-    drawAlignedLine(
-      ctx,
-      'תוכן עניינים',
-      rightEdge,
-      y,
-      'bold 28px Arial, sans-serif',
-      '#b45309',
-      'right'
-    );
-    y += 38;
-
-    for (const cat of toc) {
-      if (y > heightPx - 96) break;
-      for (const line of wrapHebrewLine(
-        ctx,
-        'קטגוריה: ' + cat.category + ' — עמוד ' + cat.categoryPage,
-        contentWidth
-      )) {
-        if (y > heightPx - 96) break;
-        drawAlignedLine(ctx, line, rightEdge, y, 'bold 22px Arial, sans-serif', '#b45309', 'right');
-        y += 28;
-      }
-
-      for (const sub of cat.subCategories) {
-        if (y > heightPx - 96) break;
-        for (const line of wrapHebrewLine(
-          ctx,
-          '   תת-קטגוריה: ' + sub.subCategory + ' — עמוד ' + sub.subPage,
-          contentWidth - 20
-        )) {
-          if (y > heightPx - 96) break;
-          drawAlignedLine(ctx, line, rightEdge - 16, y, 'bold 19px Arial, sans-serif', '#1f2937', 'right');
-          y += 25;
-        }
-
-        for (const r of sub.recipes) {
-          if (y > heightPx - 96) break;
-          for (const line of wrapHebrewLine(
-            ctx,
-            '      • ' + r.title + ' (עמוד ' + r.pageNumber + ')',
-            contentWidth - 40
-          )) {
-            if (y > heightPx - 96) break;
-            drawAlignedLine(ctx, line, rightEdge - 32, y, '18px Arial, sans-serif', '#374151', 'right');
-            y += 23;
-          }
-        }
-      }
-      y += 6;
-    }
-
     pageCanvases.push(canvas);
   }
 
-  for (const sheet of sheets) {
-    const pageObj = createPageCanvas(
-      sheet.pageNumber,
-      'גודל קבוע: ' + sheet.usedLines + '/' + sheet.capacity + ' (' + sheet.fillFraction + ')'
-    );
-    if (!pageObj) continue;
-    const { canvas, ctx } = pageObj;
+  // ===== תוכן עניינים =====
+  if (toc.length > 0) {
+    let tocPage = createPage(1);
+    if (tocPage) {
+      let { canvas, ctx } = tocPage;
+      drawSprig(ctx, marginX + 2, 80, 0.8, false, false);
+      drawSprig(ctx, widthPx - marginX - 2, heightPx - 80, 0.8, true, true);
+      drawAlignedLine(ctx, 'תוכן עניינים', centerX, 120, 'bold 46px Arial, sans-serif', GREEN, 'center');
+      drawDotSeparator(ctx, centerX, 196);
+      let y = 240;
+      const ensure = (need: number) => {
+        if (y + need <= bottomLimit) return;
+        pageCanvases.push(canvas);
+        const next = createPage(1);
+        if (!next) return;
+        canvas = next.canvas;
+        ctx = next.ctx;
+        y = 120;
+      };
+      for (const cat of toc) {
+        ensure(52);
+        drawAlignedLine(ctx, cat.category, rightEdge, y, 'bold 30px Arial, sans-serif', GREEN, 'right');
+        drawAlignedLine(ctx, 'עמוד ' + cat.categoryPage, marginX + 90, y + 4, 'bold 20px Arial, sans-serif', PINK_DARK, 'left');
+        y += 44;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(20,83,45,0.35)';
+        ctx.setLineDash([3, 6]);
+        ctx.beginPath();
+        ctx.moveTo(marginX, y);
+        ctx.lineTo(rightEdge, y);
+        ctx.stroke();
+        ctx.restore();
+        y += 16;
+        for (const sub of cat.subCategories) {
+          ensure(40);
+          drawAlignedLine(ctx, sub.subCategory + ' (' + sub.recipes.length + ')', rightEdge - 24, y, 'bold 24px Arial, sans-serif', INK, 'right');
+          drawAlignedLine(ctx, String(sub.subPage), marginX + 40, y + 2, '20px Arial, sans-serif', '#5b7a68', 'left');
+          y += 38;
+          for (const r of sub.recipes) {
+            for (const line of wrapHebrewLine(ctx, (r.favorite ? '★ ' : '') + r.title, contentWidth - 170, '22px Arial, sans-serif')) {
+              ensure(34);
+              drawAlignedLine(ctx, line, rightEdge - 52, y, '22px Arial, sans-serif', INK, 'right');
+              drawAlignedLine(ctx, String(r.pageNumber), marginX + 40, y, '20px Arial, sans-serif', '#5b7a68', 'left');
+              y += 34;
+            }
+          }
+          y += 8;
+        }
+        y += 18;
+      }
+      pageCanvases.push(canvas);
+    }
+  }
 
+  // ===== עמודי תוכן =====
+  for (const sheet of sheets) {
     const isBannerSheet =
       sheet.blocks.length === 1 &&
       (sheet.blocks[0].kind === 'category-banner' ||
@@ -235,206 +345,303 @@ function renderPagesToJpegDataUrls(params: {
 
     if (isBannerSheet) {
       const banner = sheet.blocks[0];
-      const isCat = banner.kind === 'category-banner';
-
+      const page = createPage(sheet.pageNumber);
+      if (!page) continue;
+      const { canvas, ctx } = page;
+      drawSprig(ctx, marginX + 6, 86, 1.0, false, false);
+      drawSprig(ctx, widthPx - marginX - 6, 86, 1.0, true, false);
+      drawSprig(ctx, marginX + 6, heightPx - 86, 1.0, false, true);
+      drawSprig(ctx, widthPx - marginX - 6, heightPx - 86, 1.0, true, true);
       drawAlignedLine(
         ctx,
-        isCat ? 'קטגוריה ראשית' : banner.category,
+        banner.kind === 'category-banner' ? 'קטגוריה ראשית' : banner.category,
         centerX,
-        550,
-        'bold 32px Arial, sans-serif',
-        '#d97706',
+        heightPx / 2 - 300,
+        'bold 30px Arial, sans-serif',
+        PINK_DARK,
         'center'
       );
-
-      const bigTitleLines = wrapHebrewLine(ctx, banner.title, contentWidth - 40);
-      let by = 615;
-      for (const bLine of bigTitleLines) {
-        drawAlignedLine(
-          ctx,
-          bLine,
-          centerX,
-          by,
-          isCat ? 'bold 84px Arial, sans-serif' : 'bold 66px Arial, sans-serif',
-          isCat ? '#b45309' : '#111827',
-          'center'
-        );
-        by += isCat ? 102 : 82;
-      }
-
+      const h = framedTitle(ctx, banner.title, heightPx / 2 - 60, 72, 800);
+      drawDotSeparator(ctx, centerX, heightPx / 2 - 60 + h / 2 + 56);
       drawAlignedLine(
         ctx,
-        (banner.recipeCount || 0) + ' מתכונים • עמוד ' + banner.pageNumber,
+        (banner.recipeCount || 0) + ' מתכונים בחלק זה',
         centerX,
-        by + 20,
-        '25px Arial, sans-serif',
-        '#4b5563',
+        heightPx / 2 - 60 + h / 2 + 90,
+        '26px Arial, sans-serif',
+        '#4c6b58',
         'center'
       );
-
       pageCanvases.push(canvas);
       continue;
     }
 
-    const colGap = 44;
-    const colWidth = (contentWidth - colGap) / 2;
-    const rightColX = rightEdge - 8;
-    const leftColX = rightEdge - colWidth - colGap - 8;
-
-    const startY = 88;
-    const bottomLimit = heightPx - 84;
-
-    const dividerX = rightEdge - colWidth - colGap / 2;
-    ctx.save();
-    ctx.strokeStyle = '#e5e7eb';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(dividerX, startY);
-    ctx.lineTo(dividerX, bottomLimit);
-    ctx.stroke();
-    ctx.restore();
-
-    interface HalfColumnState {
-      x: number;
-      y: number;
-    }
-
-    const halves: HalfColumnState[] = [
-      { x: rightColX, y: startY },
-      { x: leftColX, y: startY },
-    ];
-    let activeHalfIndex = 0;
-
     for (const blk of sheet.blocks) {
       if (blk.kind !== 'recipe-part' || !blk.recipe) continue;
-      if (activeHalfIndex >= halves.length) break;
-
       const rec = blk.recipe;
       const factor = rec.originalServings > 0 ? rec.targetServings / rec.originalServings : 1;
+      const { steps, notes } = splitNotes(blk.steps || []);
+      const ings = (blk.ingredients || []).map((l) =>
+        l.startsWith('###')
+          ? l
+          : parseAndScaleLine(l, factor, rec.dietMode, rec.convertToGrams, measureSystem).displayText
+      );
 
-      const titleFont = 'bold 23px Arial, sans-serif';
-      const secFont = 'bold 20px Arial, sans-serif';
-      const bodyFont = '19px Arial, sans-serif';
+      // עמודות: מימין שלבים (רחבה), משמאל חומרים
+      const gap = 56;
+      const ingColW = Math.floor((contentWidth - gap) * 0.38);
+      const stepColW = contentWidth - gap - ingColW;
+      const stepRight = rightEdge;
+      const ingRight = marginX + ingColW;
+      const dividerX = marginX + ingColW + gap / 2;
 
-      const baseTitle =
-        (rec.favorite ? '★ ' : '') +
-        rec.title +
-        (blk.isContinuation ? ' (המשך)' : '') +
-        ' — ' +
-        rec.targetServings +
-        ' מנות';
+      const bodyFont = '24px Arial, sans-serif';
+      const lineH = 36;
 
-      const contTitle =
-        (rec.favorite ? '★ ' : '') +
-        rec.title +
-        ' (המשך) — ' +
-        rec.targetServings +
-        ' מנות';
-
-      const bodyItems: DrawLineItem[] = [];
-
-      const ings = blk.ingredients || [];
-      if (ings.length > 0) {
-        bodyItems.push({
-          text: 'מצרכים:',
-          font: secFont,
-          color: '#b45309',
-          lineHeight: 27,
-        });
-        for (const ing of ings) {
-          const scaled = parseAndScaleLine(
+      interface ColItem { text: string; kind: 'line' | 'head' | 'sep'; }
+      const stepItems: ColItem[] = [];
+      steps.forEach((st, i) => {
+        if (i > 0 && i % 4 === 0) stepItems.push({ text: '', kind: 'sep' });
+        wrapHebrewLine(
+          // מדידה זמנית על קנבס עזר
+          document.createElement('canvas').getContext('2d')!,
+          i + 1 + '. ' + st,
+          stepColW - 16,
+          bodyFont
+        ).forEach((l) => stepItems.push({ text: l, kind: 'line' }));
+      });
+      const ingItems: ColItem[] = [];
+      for (const ing of ings) {
+        if (ing.startsWith('###')) {
+          ingItems.push({ text: ing.replace(/^###\s*/, ''), kind: 'head' });
+        } else {
+          wrapHebrewLine(
+            document.createElement('canvas').getContext('2d')!,
             ing,
-            factor,
-            rec.dietMode,
-            rec.convertToGrams,
-            measureSystem
-          ).displayText;
-          for (const iLine of wrapHebrewLine(ctx, '• ' + scaled, colWidth - 28, bodyFont)) {
-            bodyItems.push({
-              text: iLine,
-              font: bodyFont,
-              color: '#1f2937',
-              lineHeight: 25,
-              indentPx: 12,
-            });
-          }
+            ingColW - 44,
+            bodyFont
+          ).forEach((l) => ingItems.push({ text: l, kind: 'line' }));
         }
       }
 
-      const steps = blk.steps || [];
-      if (steps.length > 0) {
-        bodyItems.push({
-          text: 'שלבי הכנה:',
-          font: secFont,
-          color: '#b45309',
-          lineHeight: 27,
-        });
-        steps.forEach((st, idx) => {
-          for (const sLine of wrapHebrewLine(ctx, idx + 1 + '. ' + st, colWidth - 28, bodyFont)) {
-            bodyItems.push({
-              text: sLine,
-              font: bodyFont,
-              color: '#1f2937',
-              lineHeight: 25,
-              indentPx: 12,
-            });
+      let sIdx = 0;
+      let iIdx = 0;
+      let firstPage = true;
+
+      while (firstPage || sIdx < stepItems.length || iIdx < ingItems.length) {
+        const page = createPage(blk.pageNumber);
+        if (!page) break;
+        const { canvas, ctx } = page;
+        drawSprig(ctx, marginX + 2, 78, 0.66, false, false);
+        drawSprig(ctx, widthPx - marginX - 2, 78, 0.66, true, false);
+
+        let y = 104;
+        if (firstPage) {
+          const titleFont = 'bold 46px Arial, sans-serif';
+          const titleLines = wrapHebrewLine(
+            ctx,
+            (rec.favorite ? '★ ' : '') + rec.title + (blk.isContinuation ? ' (המשך)' : ''),
+            700,
+            titleFont
+          );
+          const boxH = titleLines.length * 62 + 56;
+          const boxW = 800;
+          const bx = centerX - boxW / 2;
+          ctx.save();
+          ctx.strokeStyle = GREEN;
+          ctx.lineWidth = 3.5;
+          ctx.strokeRect(bx, y, boxW, boxH);
+          ctx.strokeStyle = PINK;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(bx + 10, y + 10, boxW - 20, boxH - 20);
+          ctx.restore();
+          let ty = y + 28;
+          for (const l of titleLines) {
+            drawAlignedLine(ctx, l, centerX, ty, titleFont, GREEN, 'center');
+            ty += 62;
           }
-        });
-      }
+          y += boxH + 26;
 
-      const drawTitleIntoHalf = (half: HalfColumnState, heading: string) => {
-        for (const tLine of wrapHebrewLine(ctx, heading, colWidth - 16, titleFont)) {
-          if (half.y + 30 > bottomLimit) return false;
-          drawAlignedLine(ctx, tLine, half.x, half.y, titleFont, '#111827', 'right');
-          half.y += 30;
-        }
-        return true;
-      };
-
-      let itemIdx = 0;
-      let startedInCurrentHalf = false;
-
-      while (activeHalfIndex < halves.length && itemIdx < bodyItems.length) {
-        const half = halves[activeHalfIndex];
-
-        if (!startedInCurrentHalf) {
-          const heading = activeHalfIndex === 0 ? baseTitle : contTitle;
-          const ok = drawTitleIntoHalf(half, heading);
-          startedInCurrentHalf = true;
-          if (!ok) {
-            activeHalfIndex += 1;
-            startedInCurrentHalf = false;
-            continue;
-          }
-        }
-
-        const item = bodyItems[itemIdx];
-        if (half.y + item.lineHeight > bottomLimit) {
-          activeHalfIndex += 1;
-          startedInCurrentHalf = false;
-          continue;
-        }
-
-        if (item.text) {
+          // שלושה מלבני תגיות
+          const tags = recipeTags(rec);
+          const tagGap = 18;
+          const tagW = (contentWidth - tagGap * 2) / 3;
+          tags.forEach((tag, i) => {
+            const tx = rightEdge - (i + 1) * tagW - i * tagGap;
+            ctx.save();
+            ctx.strokeStyle = GREEN;
+            ctx.lineWidth = 2.6;
+            ctx.strokeRect(tx, y, tagW, 58);
+            ctx.strokeStyle = PINK;
+            ctx.lineWidth = 1.6;
+            ctx.strokeRect(tx + 7, y + 7, tagW - 14, 44);
+            ctx.restore();
+            if (tag) {
+              const lines = wrapHebrewLine(ctx, tag, tagW - 30, 'bold 23px Arial, sans-serif');
+              drawAlignedLine(ctx, lines[0], tx + tagW / 2, y + 16, 'bold 23px Arial, sans-serif', GREEN, 'center');
+            }
+          });
+          y += 58 + 34;
+        } else {
           drawAlignedLine(
             ctx,
-            item.text,
-            half.x - (item.indentPx || 0),
-            half.y,
-            item.font,
-            item.color,
-            'right'
+            rec.title + ' (המשך)',
+            centerX,
+            y,
+            'bold 34px Arial, sans-serif',
+            GREEN,
+            'center'
           );
+          y += 74;
         }
-        half.y += item.lineHeight;
-        itemIdx += 1;
+
+        const notesH = 210;
+        const bodyBottom = bottomLimit - notesH - 30;
+        const bodyTop = y;
+
+        // כותרות עמודות וקו מפריד
+        drawAlignedLine(ctx, 'אופן ההכנה', stepRight, y, 'bold 27px Arial, sans-serif', GREEN, 'right');
+        drawAlignedLine(ctx, 'החומרים', ingRight, y, 'bold 27px Arial, sans-serif', GREEN, 'right');
+        y += 46;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(20,83,45,0.55)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(dividerX, bodyTop);
+        ctx.lineTo(dividerX, bodyBottom);
+        ctx.stroke();
+        ctx.strokeStyle = PINK;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(dividerX + 7, bodyTop);
+        ctx.lineTo(dividerX + 7, bodyBottom);
+        ctx.stroke();
+        ctx.restore();
+
+        let sy = y;
+        while (sIdx < stepItems.length) {
+          const item = stepItems[sIdx];
+          const need = item.kind === 'sep' ? 34 : lineH;
+          if (sy + need > bodyBottom) break;
+          if (item.kind === 'sep') {
+            drawDotSeparator(ctx, stepRight - stepColW / 2, sy + 16);
+          } else {
+            drawAlignedLine(ctx, item.text, stepRight, sy, bodyFont, INK, 'right');
+            ctx.save();
+            ctx.strokeStyle = 'rgba(20,83,45,0.28)';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(stepRight - stepColW, sy + lineH - 6);
+            ctx.lineTo(stepRight, sy + lineH - 6);
+            ctx.stroke();
+            ctx.restore();
+          }
+          sy += need;
+          sIdx += 1;
+        }
+
+        let iy = y;
+        while (iIdx < ingItems.length) {
+          const item = ingItems[iIdx];
+          const need = item.kind === 'head' ? 44 : lineH;
+          if (iy + need > bodyBottom) break;
+          if (item.kind === 'head') {
+            drawAlignedLine(ctx, item.text, ingRight, iy + 6, 'bold 24px Arial, sans-serif', PINK_DARK, 'right');
+          } else {
+            // עיגול סימון
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(marginX + 12, iy + 15, 8, 0, Math.PI * 2);
+            ctx.strokeStyle = iIdx % 2 === 0 ? TEAL : PINK;
+            ctx.lineWidth = 2.4;
+            ctx.stroke();
+            if (iIdx % 2 === 0) {
+              ctx.beginPath();
+              ctx.arc(marginX + 12, iy + 15, 3.4, 0, Math.PI * 2);
+              ctx.fillStyle = TEAL;
+              ctx.fill();
+            }
+            ctx.restore();
+            drawAlignedLine(ctx, item.text, ingRight, iy, bodyFont, INK, 'right');
+            ctx.save();
+            ctx.strokeStyle = 'rgba(20,83,45,0.28)';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(marginX + 32, iy + lineH - 6);
+            ctx.lineTo(ingRight, iy + lineH - 6);
+            ctx.stroke();
+            ctx.restore();
+          }
+          iy += need;
+          iIdx += 1;
+        }
+
+        const isLast = sIdx >= stepItems.length && iIdx >= ingItems.length;
+
+        // מסגרת הערות
+        const ny = bottomLimit - notesH;
+        ctx.save();
+        ctx.strokeStyle = GREEN;
+        ctx.lineWidth = 2.6;
+        ctx.strokeRect(marginX, ny, contentWidth, notesH);
+        ctx.restore();
+        drawAlignedLine(ctx, 'הערות', rightEdge - 22, ny + 16, 'bold 24px Arial, sans-serif', GREEN, 'right');
+        drawSprig(ctx, marginX + 16, ny + notesH - 8, 0.52, true, true);
+        let noteY = ny + 62;
+        const noteLines: string[] = [];
+        if (isLast) {
+          for (const n of notes) {
+            noteLines.push(...wrapHebrewLine(ctx, n, contentWidth - 130, '23px Arial, sans-serif'));
+          }
+        }
+        for (let r = 0; r < 3; r++) {
+          if (noteLines[r]) {
+            drawAlignedLine(ctx, noteLines[r], rightEdge - 22, noteY, '23px Arial, sans-serif', INK, 'right');
+          }
+          ctx.save();
+          ctx.strokeStyle = 'rgba(20,83,45,0.4)';
+          ctx.setLineDash([7, 7]);
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(marginX + 90, noteY + 36);
+          ctx.lineTo(rightEdge - 22, noteY + 36);
+          ctx.stroke();
+          ctx.restore();
+          noteY += 48;
+        }
+        // הערות ארוכות מהמסגרת ממשיכות בעמוד נוסף באותו סגנון
+        if (isLast && noteLines.length > 3) {
+          pageCanvases.push(canvas);
+          let rest = noteLines.slice(3);
+          while (rest.length > 0) {
+            const extra = createPage(blk.pageNumber);
+            if (!extra) break;
+            drawAlignedLine(extra.ctx, rec.title + ' — הערות (המשך)', centerX, 120, 'bold 34px Arial, sans-serif', GREEN, 'center');
+            drawDotSeparator(extra.ctx, centerX, 190);
+            let ey = 240;
+            while (rest.length > 0 && ey + 44 <= bottomLimit) {
+              drawAlignedLine(extra.ctx, rest[0], rightEdge, ey, '24px Arial, sans-serif', INK, 'right');
+              extra.ctx.save();
+              extra.ctx.strokeStyle = 'rgba(20,83,45,0.3)';
+              extra.ctx.setLineDash([7, 7]);
+              extra.ctx.beginPath();
+              extra.ctx.moveTo(marginX, ey + 38);
+              extra.ctx.lineTo(rightEdge, ey + 38);
+              extra.ctx.stroke();
+              extra.ctx.restore();
+              ey += 48;
+              rest = rest.slice(1);
+            }
+            pageCanvases.push(extra.canvas);
+          }
+        } else {
+          pageCanvases.push(canvas);
+        }
+
+        firstPage = false;
+        if (isLast) break;
       }
-
-      // מתכון אחר לא מתחיל באותו חצי — מתקדמים לחצי הבא עבור המתכון הבא
-      activeHalfIndex += 1;
     }
-
-    pageCanvases.push(canvas);
   }
 
   return pageCanvases.map((c) => {
