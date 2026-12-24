@@ -3,7 +3,10 @@ import {
   expandGroupHeadingLines,
   extractRecipeFromText,
   extractRecipeTitleFromText,
+  isAuthorOrMetaLine,
+  isDescriptiveNonIngredientLine,
   isNoQuantityIngredientLine,
+  isServingsMetaLine,
   splitGroupHeadingIngredientLine,
   splitStepHeadingAndBody,
   stripTimerUiArtifacts,
@@ -23,7 +26,7 @@ export interface SmartParsedRecipe {
 }
 
 const SOCIAL_FLUFF_RE =
-  /(?:שמרו\s+את\s+הפוסט|שמרו\s+למאוחר|שמרו\s+ושתפו|תייגו(?:\s+(?:חבר|חברה|חברים|מישהו))?|עקבו\s+אחרי|לינק[^\n]{0,24}בביו|הקישור[^\n]{0,24}בביו|קישור[^\n]{0,24}בביו|השאירו\s+תגובה|שתפו\s+בתגובות|בתיאבון!?|save\s+this(?:\s+post)?|link[^\n]{0,24}in\s+(?:my\s+)?bio|full\s+recipe\s+in\s+bio|follow\s+for\s+more|tag\s+a\s+friend)/i;
+  /(?:שמרו\s+את\s+הפוסט|שמרו\s+למאוחר|שמרו\s+ושתפו|תייגו(?:\s+(?:חבר|חברה|חברים|מישהו))?|עקבו\s+אחרי|לינק[^\n]{0,24}בביו|הקישור[^\n]{0,24}בביו|קישור[^\n]{0,24}בביו|השאירו\s+תגובה|שתפו\s+בתגובות|כנסו\s+לתגובות|שתפו\s+גם\s+אותנו|אהבתם\?\s+שתפו|מתלבטים\s+אם\s+המתכון|בתיאבון!?|save\s+this(?:\s+post)?|link[^\n]{0,24}in\s+(?:my\s+)?bio|full\s+recipe\s+in\s+bio|follow\s+for\s+more|tag\s+a\s+friend)/i;
 
 const NOTE_PATTERNS: RegExp[] = [
   /(?:מהכמות\s+הזאת|מהכמות\s+הזו|אמורות?\s+לצאת|אמור\s+לצאת|יוצאות?\s+בסביבות|יוצאים?\s+בסביבות|ניתן\s+להכפיל|אפשר\s+להכפיל|כמויות\s+לפי\s+הצורך|מתאים\s+ל(?:כ-?|בסביבות\s+)?\d+|מספיק\s+ל(?:כ-?|בסביבות\s+)?\d+)/i,
@@ -73,9 +76,19 @@ export function extractRecipeYield(rawText: string): string {
     .filter(Boolean);
 
   const labeled = rawText.match(
-    /(?:^|\n)\s*(?:מספר\s+)?(?:מנות|סועדים)\s*:\s*(\d+(?:\s*[-–]\s*\d+)?)/i
+    /(?:^|\n)\s*(?:מספר\s+)?(?:מנות|סועדים|כמות|תפוקה)\s*:\s*((?:כ-?\s*)?\d+(?:\s*[-–]\s*\d+)?\s*(?:לביבות|קציצות|עוגיות|מאפינס|פנקייקים|לחמניות|בורקסים|כדורים|יחידות|מנות|סועדים)?)/i
   );
-  if (labeled) return labeled[1].replace(/\s+/g, '') + ' מנות';
+  if (labeled) {
+    const val = labeled[1].replace(/\s+/g, ' ').trim();
+    return /(?:לביבות|קציצות|עוגיות|מאפינס|פנקייקים|לחמניות|בורקסים|כדורים|יחידות|מנות|סועדים)$/.test(val)
+      ? val
+      : val.replace(/\s+/g, '') + ' מנות';
+  }
+  // "כ-25 לביבות כתיבה" / "כ־25 לביבות" — תפוקה, לא מצרך
+  const approxYield = rawText.replace(/\u05BE/g, '-').match(
+    /(?:^|[\n:])\s*(כ-\s*\d+(?:\s*[-–]\s*\d+)?\s+(?:לביבות|קציצות|עוגיות|מאפינס|פנקייקים|לחמניות|בורקסים|כדורים|יחידות|מנות|סועדים))/i
+  );
+  if (approxYield) return approxYield[1].replace(/\s+/g, ' ').trim();
   const labeledEn = rawText.match(/(?:^|\n)\s*(?:servings?|serves|yield)\s*:\s*(\d+(?:\s*[-–]\s*\d+)?\s*(?:servings?)?)/i);
   if (labeledEn) return labeledEn[1].replace(/\s+/g, ' ').trim();
   const servesEn = rawText.match(/\bserves\s+(\d+(?:\s*[-–]\s*\d+)?)\b/i);
@@ -144,6 +157,7 @@ export function extractRecipeTimes(rawText: string): {
 
 export function cleanOcrNoise(rawText: string): string {
   const lines = rawText
+    .replace(/\u05BE/g, '-')
     .replace(/\r\n/g, '\n')
     .split('\n')
     .map((line) =>
@@ -449,6 +463,7 @@ export function extractEquipmentFromText(text: string): string[] {
     { body: 'לקקן', fallbackLabel: 'לקקן' },
     { body: 'מערוך', fallbackLabel: 'מערוך' },
     { body: 'פומפייה', fallbackLabel: 'פומפייה' },
+    { body: 'מגרדת', fallbackLabel: 'מגרדת' },
     { body: 'מסננת', fallbackLabel: 'מסננת' },
     { body: 'קרש\\s+חיתוך', fallbackLabel: 'קרש חיתוך' },
     { body: 'מיקסר', fallbackLabel: 'מיקסר' },
@@ -567,7 +582,7 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   const remainingLines: string[] = [];
 
   let activeCustomSection: 'none' | 'equipment' | 'notes' = 'none';
-  const mainSectionHeaderRe = /^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|אופן ההכנה|אופן הכנה|הכנה|שלבי ההכנה|שלבי הכנה|הוראות הכנה|ingredients?|instructions?|directions?|steps?|method)\s*:?\s*$/i;
+  const mainSectionHeaderRe = /^(?:ה?מצרכים(?:\s+(?:להכנת|ל|עבור)\s+.{1,50})?|ה?מרכיבים(?:\s+(?:להכנת|ל)\s+.{1,50})?|רכיבים|חומרים|אופן ההכנה|אופן הכנה|הכנה|שלבי ההכנה|שלבי הכנה|הוראות הכנה|איך\s+מכינים(?:\s+.{1,50})?|ingredients?|instructions?|directions?|steps?|method)\s*:?\s*\??\s*$/i;
   const equipHeaderRe = /^[^\p{L}#]*(?:#{1,6}\s*)?(?:כלים|ציוד|אביזרים)(?:\s+ו?ציוד)?(?:\s+נדרש(?:ים)?)?\s*:?\s*$/iu;
   // כותרת מקטע הערות בכל הניסוחים: "הערות וטיפים", "💡 הערות", "### Notes & Tips"
   const notesHeaderRe =
@@ -822,6 +837,8 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
     }
     const key = normalizeDupKey(ing);
     if (!key) return false;
+    if (!ing.startsWith('### ') && (isAuthorOrMetaLine(ing) || isServingsMetaLine(ing) || isDescriptiveNonIngredientLine(ing))) return false;
+    if (ing.startsWith('### ') && isServingsMetaLine(ing)) return false;
     if (ing.startsWith('### ')) {
       if (key === titleKey) return false;
       if (equipHeaderRe.test(ing.replace(/^###\s*/, ''))) return false;
@@ -843,6 +860,8 @@ export function parseRecipeAndNotes(rawInput: string): SmartParsedRecipe {
   const seenStepKeys = new Set<string>();
   steps = steps.filter((st) => {
     if (sectionLabelRe.test(st.replace(/^###\s*/, '').trim())) return false;
+    if (!st.startsWith('### ') && (isAuthorOrMetaLine(st) || isServingsMetaLine(st))) return false;
+    if (st.startsWith('### ') && isServingsMetaLine(st)) return false;
     const key = normalizeDupKey(st);
     if (!key) return false;
     if (key === titleKey) return false;

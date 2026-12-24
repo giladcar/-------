@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   SavedGroceryRecipe,
   SupermarketCategory,
+  GROCERY_CATEGORY_ORDER,
   aggregateGroceryList,
   buildGroceryWhatsAppText,
 } from '@/lib/groceryAndPrep';
@@ -20,23 +21,31 @@ interface SmartGroceryDrawerProps {
   onAddCurrentRecipe?: () => void;
 }
 
-const CATEGORIES: SupermarketCategory[] = [
-  'ירקות ופירות',
-  'בשר, עוף ודגים',
-  'קירור ומוצרי חלב',
-  'תבלינים, שמנים ורטבים',
-  'מוצרי יסוד ואפייה',
-  'כללי ונוזלים',
-];
+const CATEGORIES: SupermarketCategory[] = GROCERY_CATEGORY_ORDER;
 
 const CATEGORY_EMOJI: Record<SupermarketCategory, string> = {
   'ירקות ופירות': '🥬',
+  'לחם ומאפים': '🍞',
   'בשר, עוף ודגים': '🍗',
   'קירור ומוצרי חלב': '🧀',
-  'תבלינים, שמנים ורטבים': '🧂',
+  'קפואים': '🧊',
   'מוצרי יסוד ואפייה': '🌾',
-  'כללי ונוזלים': '🧴',
+  'תבלינים': '🧂',
+  'מזווה ורטבים': '🫙',
+  'שימורים': '🥫',
+  'חד־פעמי וניקיון': '🧻',
+  'כללי': '🧴',
 };
+
+const GROCERY_UI_STORAGE_KEY = 'smart_recipe_grocery_ui_v1';
+
+interface GroceryUiState {
+  checkedKeys: Record<string, boolean>;
+  manualItems: string[];
+  hiddenKeys: Record<string, boolean>;
+  overrides: Record<string, string>;
+  hideChecked: boolean;
+}
 
 export default function SmartGroceryDrawer({
   isOpen,
@@ -51,13 +60,61 @@ export default function SmartGroceryDrawer({
 }: SmartGroceryDrawerProps) {
   const [checkedKeys, setCheckedKeys] = useState<Record<string, boolean>>({});
   const [manualItems, setManualItems] = useState<string[]>([]);
+  const [hiddenKeys, setHiddenKeys] = useState<Record<string, boolean>>({});
+  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const [hideChecked, setHideChecked] = useState<boolean>(false);
   const [manualInput, setManualInput] = useState<string>('');
+  const [searchInput, setSearchInput] = useState<string>('');
+  const [editingKey, setEditingKey] = useState<string>('');
+  const [editingValue, setEditingValue] = useState<string>('');
   const [copiedFeedback, setCopiedFeedback] = useState<boolean>(false);
+  const [uiLoaded, setUiLoaded] = useState<boolean>(false);
+
+  // סימוני "נקנה", פריטים ידניים ועריכות נשמרים גם אחרי סגירה ורענון
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(GROCERY_UI_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<GroceryUiState>;
+        if (parsed.checkedKeys) setCheckedKeys(parsed.checkedKeys);
+        if (Array.isArray(parsed.manualItems)) setManualItems(parsed.manualItems.filter((m) => typeof m === 'string'));
+        if (parsed.hiddenKeys) setHiddenKeys(parsed.hiddenKeys);
+        if (parsed.overrides) setOverrides(parsed.overrides);
+        if (typeof parsed.hideChecked === 'boolean') setHideChecked(parsed.hideChecked);
+      }
+    } catch {}
+    setUiLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (!uiLoaded) return;
+    try {
+      const state: GroceryUiState = { checkedKeys, manualItems, hiddenKeys, overrides, hideChecked };
+      window.localStorage.setItem(GROCERY_UI_STORAGE_KEY, JSON.stringify(state));
+    } catch {}
+  }, [uiLoaded, checkedKeys, manualItems, hiddenKeys, overrides, hideChecked]);
 
   const { grouped, totalItems } = useMemo(
-    () => aggregateGroceryList(recipes),
-    [recipes]
+    () => aggregateGroceryList(recipes, manualItems),
+    [recipes, manualItems]
   );
+
+  const allItems = useMemo(
+    () => CATEGORIES.flatMap((cat) => grouped[cat] || []),
+    [grouped]
+  );
+  const visibleItems = allItems.filter((item) => !hiddenKeys[item.key]);
+  const remainingCount = visibleItems.filter((item) => !checkedKeys[item.key]).length;
+  const checkedCount = visibleItems.filter((item) => checkedKeys[item.key]).length;
+  const searchTerm = searchInput.trim().toLowerCase();
+
+  const itemMatchesSearch = (item: (typeof allItems)[number]) => {
+    if (!searchTerm) return true;
+    const haystack = (
+      item.displayText + ' ' + item.name + ' ' + item.category + ' ' + item.sources.join(' ')
+    ).toLowerCase();
+    return searchTerm.split(/\s+/).every((word) => haystack.includes(word));
+  };
 
   if (!isOpen) return null;
 
@@ -75,8 +132,41 @@ export default function SmartGroceryDrawer({
     setManualInput('');
   };
 
+  const handleClearChecked = () => {
+    const toHide = visibleItems.filter((item) => checkedKeys[item.key]).map((item) => item.key);
+    if (toHide.length === 0) return;
+    setHiddenKeys((prev) => {
+      const next = { ...prev };
+      for (const key of toHide) next[key] = true;
+      return next;
+    });
+    setCheckedKeys((prev) => {
+      const next = { ...prev };
+      for (const key of toHide) delete next[key];
+      return next;
+    });
+  };
+
+  const handleDeleteItem = (key: string) => {
+    setHiddenKeys((prev) => ({ ...prev, [key]: true }));
+    if (editingKey === key) setEditingKey('');
+  };
+
+  const startEditItem = (key: string, currentText: string) => {
+    setEditingKey(key);
+    setEditingValue(overrides[key] || currentText);
+  };
+
+  const saveEditItem = () => {
+    const val = editingValue.trim();
+    if (editingKey && val) {
+      setOverrides((prev) => ({ ...prev, [editingKey]: val }));
+    }
+    setEditingKey('');
+  };
+
   const handleCopy = async () => {
-    const text = buildGroceryWhatsAppText(recipes, grouped, checkedKeys, manualItems);
+    const text = buildGroceryWhatsAppText(recipes, grouped, checkedKeys, [], { hiddenKeys, overrides });
     try {
       await navigator.clipboard.writeText(text);
       setCopiedFeedback(true);
@@ -85,10 +175,18 @@ export default function SmartGroceryDrawer({
   };
 
   const handleSendWhatsApp = () => {
-    const text = buildGroceryWhatsAppText(recipes, grouped, checkedKeys, manualItems);
+    const text = buildGroceryWhatsAppText(recipes, grouped, checkedKeys, [], { hiddenKeys, overrides });
     const url = 'https://wa.me/?text=' + encodeURIComponent(text);
     window.open(url, '_blank', 'noopener,noreferrer');
   };
+
+  const inputClass =
+    'flex-1 min-w-0 min-h-11 px-3 py-2 rounded-xl border text-[13px] focus:outline-none placeholder:text-[12px] ' +
+    (darkMode
+      ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-400'
+      : 'bg-stone-50 border-stone-300 text-stone-900 placeholder-stone-400');
+
+  let anyVisibleInSearch = false;
 
   return (
     <div
@@ -117,6 +215,11 @@ export default function SmartGroceryDrawer({
               <span className="px-2.5 py-1 text-[11px] leading-none whitespace-nowrap shrink-0 rounded-full bg-[#f4a7b9] text-[#5b1f30] font-extrabold border border-[#e8a2b4]">
                 {recipes.length} מתכונים
               </span>
+              {visibleItems.length > 0 && (
+                <span className="px-2.5 py-1 text-[11px] leading-none whitespace-nowrap shrink-0 rounded-full bg-[#7fc8bc]/40 font-extrabold border border-[#2a9d8f]/50">
+                  נשארו {remainingCount} מתוך {visibleItems.length}
+                </span>
+              )}
             </h2>
             <p className={'text-xs ' + (darkMode ? 'text-slate-400' : 'text-stone-500')}>
               מצרכים זהים מאוחדים אוטומטית וממוינים לפי מחלקות בסופר
@@ -146,6 +249,8 @@ export default function SmartGroceryDrawer({
                     onClearAllRecipes();
                     setManualItems([]);
                     setCheckedKeys({});
+                    setHiddenKeys({});
+                    setOverrides({});
                   }}
                   className="text-xs text-red-500 hover:underline cursor-pointer"
                 >
@@ -163,7 +268,7 @@ export default function SmartGroceryDrawer({
                 🛒 הוסף את מצרכי המתכון לקניות{currentRecipeTitle ? ' — ' + currentRecipeTitle : ''} ({currentRecipeIngredientCount} מצרכים)
               </button>
             )}
-            {recipes.length === 0 ? (
+            {recipes.length === 0 && manualItems.length === 0 ? (
               <div
                 className={
                   'p-4 rounded-xl border border-dashed text-center text-xs ' +
@@ -207,12 +312,7 @@ export default function SmartGroceryDrawer({
               value={manualInput}
               onChange={(e) => setManualInput(e.target.value)}
               placeholder="הוסף פריט ידני, למשל: חלות, נייר אפייה"
-              className={
-                'flex-1 min-w-0 min-h-11 px-3 py-2 rounded-xl border text-[13px] focus:outline-none placeholder:text-[12px] ' +
-                (darkMode
-                  ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-400'
-                  : 'bg-stone-50 border-stone-300 text-stone-900 placeholder-stone-400')
-              }
+              className={inputClass}
             />
             <button
               type="submit"
@@ -222,11 +322,52 @@ export default function SmartGroceryDrawer({
             </button>
           </form>
 
-          {(totalItems > 0 || manualItems.length > 0) && (
+          {totalItems > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="🔎 חיפוש ברשימה"
+                className={inputClass}
+              />
+              <button
+                type="button"
+                onClick={() => setHideChecked((v) => !v)}
+                className={
+                  'shrink-0 min-h-11 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ' +
+                  (hideChecked
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-200'
+                    : 'bg-white border-stone-300 text-stone-800')
+                }
+              >
+                {hideChecked ? 'מציג גם מסומנים' : 'הסתר מסומנים'}
+              </button>
+              {checkedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearChecked}
+                  className="shrink-0 min-h-11 px-3 py-2 rounded-xl border border-red-300 text-red-500 text-xs font-bold cursor-pointer"
+                >
+                  נקה מסומנים ({checkedCount})
+                </button>
+              )}
+            </div>
+          )}
+
+          {totalItems > 0 && (
             <div className="space-y-3">
               {CATEGORIES.map((cat) => {
-                const items = grouped[cat] || [];
+                const items = (grouped[cat] || []).filter(
+                  (item) =>
+                    !hiddenKeys[item.key] &&
+                    !(hideChecked && checkedKeys[item.key]) &&
+                    itemMatchesSearch(item)
+                );
                 if (items.length === 0) return null;
+                anyVisibleInSearch = true;
 
                 return (
                   <div
@@ -247,12 +388,14 @@ export default function SmartGroceryDrawer({
                     <ul className="space-y-1.5">
                       {items.map((item) => {
                         const checked = Boolean(checkedKeys[item.key]);
+                        const displayText = overrides[item.key]?.trim() || item.displayText;
+                        const recipeSources = item.sources.filter((s) => s !== 'הוספה ידנית');
                         return (
                           <li
                             key={item.key}
                             onClick={() => toggleCheck(item.key)}
                             className={
-                              'flex items-center justify-between gap-2 p-2 rounded-lg text-xs cursor-pointer transition ' +
+                              'flex items-start justify-between gap-2 p-2 rounded-lg text-xs cursor-pointer transition ' +
                               (checked
                                 ? 'opacity-45 line-through'
                                 : darkMode
@@ -260,20 +403,102 @@ export default function SmartGroceryDrawer({
                                 : 'bg-white hover:bg-amber-50/50')
                             }
                           >
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-start gap-2 min-w-0 flex-1">
                               <input
                                 type="checkbox"
                                 checked={checked}
                                 onChange={() => {}}
-                                className="accent-emerald-500 cursor-pointer"
+                                className="accent-emerald-500 cursor-pointer mt-0.5 shrink-0 w-5 h-5"
                               />
-                              <span className="font-semibold">{item.displayText}</span>
+                              <div className="min-w-0">
+                                {editingKey === item.key ? (
+                                  <span
+                                    className="flex items-center gap-1.5"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <input
+                                      type="text"
+                                      value={editingValue}
+                                      onChange={(e) => setEditingValue(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') saveEditItem();
+                                        if (e.key === 'Escape') setEditingKey('');
+                                      }}
+                                      className={
+                                        'min-w-0 flex-1 px-2 py-1.5 rounded-lg border text-xs ' +
+                                        (darkMode
+                                          ? 'bg-slate-800 border-slate-600 text-white'
+                                          : 'bg-white border-stone-300 text-stone-900')
+                                      }
+                                      autoFocus
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={saveEditItem}
+                                      className="shrink-0 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                                    >
+                                      שמור
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingKey('')}
+                                      className="shrink-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer"
+                                    >
+                                      ביטול
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <span className="font-semibold break-words">{displayText}</span>
+                                )}
+                                <span className="flex flex-wrap gap-1 mt-1">
+                                  {item.pantryStaple && (
+                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 font-semibold">
+                                      בדרך כלל יש בבית
+                                    </span>
+                                  )}
+                                  {item.prepNotes.length > 0 && (
+                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-500/15 opacity-80 font-semibold">
+                                      {item.prepNotes.join(', ')}
+                                    </span>
+                                  )}
+                                  {recipeSources.length > 1 && (
+                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 font-semibold">
+                                      אוחד מ-{recipeSources.length} מתכונים
+                                    </span>
+                                  )}
+                                  {recipeSources.length === 1 && recipes.length > 1 && (
+                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-500/15 opacity-80 font-semibold">
+                                      מ-{recipeSources[0]}
+                                    </span>
+                                  )}
+                                  {item.isManual && (
+                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-pink-500/15 text-pink-600 font-semibold">
+                                      הוספה ידנית
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
                             </div>
-                            {item.sources.length > 1 && (
-                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 font-semibold">
-                                אוחד מ-{item.sources.length} מתכונים
-                              </span>
-                            )}
+                            <span className="flex shrink-0 gap-1" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => startEditItem(item.key, item.displayText)}
+                                className="w-9 h-9 rounded-lg border text-[11px] cursor-pointer"
+                                title="עריכת כמות"
+                                aria-label={'עריכת ' + item.name}
+                              >
+                                ✏️
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteItem(item.key)}
+                                className="w-9 h-9 rounded-lg border border-red-300 text-red-500 text-[11px] font-bold cursor-pointer"
+                                title="מחיקת פריט מהרשימה"
+                                aria-label={'מחיקת ' + item.name}
+                              >
+                                ✕
+                              </button>
+                            </span>
                           </li>
                         );
                       })}
@@ -281,45 +506,14 @@ export default function SmartGroceryDrawer({
                   </div>
                 );
               })}
-
-              {manualItems.length > 0 && (
+              {searchTerm && !anyVisibleInSearch && (
                 <div
                   className={
-                    'p-3 rounded-xl border space-y-2 ' +
-                    (darkMode
-                      ? 'bg-slate-800/50 border-slate-700/80'
-                      : 'bg-stone-50/80 border-stone-200')
+                    'p-4 rounded-xl border border-dashed text-center text-xs ' +
+                    (darkMode ? 'border-slate-700 text-slate-400' : 'border-stone-300 text-stone-500')
                   }
                 >
-                  <h3 className="text-xs font-bold">📝 תוספות ידניות</h3>
-                  <ul className="space-y-1.5">
-                    {manualItems.map((m) => {
-                      const k = 'manual:' + m;
-                      const checked = Boolean(checkedKeys[k]);
-                      return (
-                        <li
-                          key={k}
-                          onClick={() => toggleCheck(k)}
-                          className={
-                            'flex items-center gap-2 p-2 rounded-lg text-xs cursor-pointer ' +
-                            (checked
-                              ? 'opacity-45 line-through'
-                              : darkMode
-                              ? 'bg-slate-900/70'
-                              : 'bg-white')
-                          }
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {}}
-                            className="accent-emerald-500 cursor-pointer"
-                          />
-                          <span className="font-semibold">{m}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  לא נמצא פריט שמתאים לחיפוש.
                 </div>
               )}
             </div>
@@ -334,10 +528,10 @@ export default function SmartGroceryDrawer({
         >
           <button
             type="button"
-            disabled={totalItems === 0 && manualItems.length === 0}
+            disabled={remainingCount === 0}
             onClick={handleCopy}
             className={
-              'px-4 py-2 rounded-xl text-xs font-bold border disabled:opacity-40 cursor-pointer ' +
+              'min-h-11 px-4 py-2 rounded-xl text-xs font-bold border disabled:opacity-40 cursor-pointer ' +
               (darkMode
                 ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-200'
                 : 'bg-white border-stone-300 hover:bg-stone-100 text-stone-800')
@@ -348,9 +542,9 @@ export default function SmartGroceryDrawer({
 
           <button
             type="button"
-            disabled={totalItems === 0 && manualItems.length === 0}
+            disabled={remainingCount === 0}
             onClick={handleSendWhatsApp}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+            className="min-h-11 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
           >
             שלח רשימת קניות ל-WhatsApp
           </button>

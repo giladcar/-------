@@ -9,6 +9,9 @@ import {
   cleanDetectedRecipeTitle,
   cleanRecipeLinePrefix,
   expandGroupHeadingLines,
+  isAuthorOrMetaLine,
+  isDescriptiveNonIngredientLine,
+  isServingsMetaLine,
   splitGroupHeadingIngredientLine,
 } from './recipeEngine';
 
@@ -253,12 +256,42 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
     return false;
   };
 
-  const cleanIngredients = expandGroupHeadingLines(
-    payload.ingredients.map((i) => cleanRecipeLinePrefix(i)).filter((i) => !isNoiseLine(i) && i.length >= 2)
+  // הקדמה/סיפור, מחבר, תאריך ומנות לא נכנסים למצרכים או לשלבים, מכל מקור חילוץ
+  const isJunkLine = (line: string) =>
+    !line.startsWith('###') &&
+    (isAuthorOrMetaLine(line) || isServingsMetaLine(line) || isDescriptiveNonIngredientLine(line));
+
+  const dedupeScoped = (lines: string[]): string[] => {
+    const seen = new Set<string>();
+    let group = '';
+    return lines.filter((line) => {
+      const key = line.replace(/^###\s*/, '').replace(/[\s.,:;!?]+/g, ' ').trim().toLowerCase();
+      if (!key) return false;
+      if (line.startsWith('###')) {
+        group = key;
+        return true;
+      }
+      const scoped = group + '|' + key;
+      if (seen.has(scoped)) return false;
+      seen.add(scoped);
+      return true;
+    });
+  };
+
+  const cleanIngredients = dedupeScoped(
+    expandGroupHeadingLines(
+      payload.ingredients
+        .map((i) => cleanRecipeLinePrefix(i))
+        .filter((i) => !isNoiseLine(i) && i.length >= 2 && !isJunkLine(i))
+    )
   );
 
-  const cleanSteps = expandGroupHeadingLines(
-    payload.steps.map((s) => cleanRecipeLinePrefix(s)).filter((s) => !isNoiseLine(s) && s.length >= 3)
+  const cleanSteps = dedupeScoped(
+    expandGroupHeadingLines(
+      payload.steps
+        .map((s) => cleanRecipeLinePrefix(s))
+        .filter((s) => !isNoiseLine(s) && s.length >= 3 && !isJunkLine(s))
+    )
   );
 
   const groupHeaderRe =
@@ -349,8 +382,21 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
   }
 
   // מנות/זמן בשדות מובנים, לא רק בהערות
-  const metaText = [payload.yieldText || '', ...cleanNotes, ...keptSteps].join('\n');
-  const yieldText = (payload.yieldText || '').trim() || undefined;
+  const metaText = [
+    payload.yieldText || '',
+    ...payload.ingredients,
+    ...payload.steps,
+    ...cleanNotes,
+    ...keptSteps,
+  ].join('\n');
+  const yieldText =
+    (payload.yieldText || '').trim() ||
+    (() => {
+      const m = metaText
+        .replace(/\u05BE/g, '-')
+        .match(/(?:מנות|סועדים|כמות|תפוקה)\s*:\s*((?:כ-?\s*)?\d+(?:\s*[-–]\s*\d+)?\s*(?:לביבות|קציצות|עוגיות|יחידות|מנות|סועדים)?)|(?:^|[\n:])\s*(כ-\s*\d+(?:\s*[-–]\s*\d+)?\s+(?:לביבות|קציצות|עוגיות|יחידות|מנות|סועדים))/i);
+      return m ? (m[1] || m[2] || '').replace(/\s+/g, ' ').trim() : undefined;
+    })();
   const servings =
     payload.servings ??
     (yieldText ? extractRecipeServings(yieldText) : undefined) ??
@@ -374,30 +420,84 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
   };
 }
 
-function findRecipeNodeInJsonLd(data: unknown): Record<string, unknown> | null {
-  if (!data || typeof data !== 'object') return null;
+/** שם מקור בשפה פשוטה, בלי ז'רגון טכני */
+export function friendlySourceMethod(raw: string | undefined): string {
+  const m = (raw || '').toLowerCase();
+  if (raw === 'מהאתר עצמו' || raw === 'מכרטיס המתכון באתר' || raw === 'מהדף' || raw === 'בעזרת AI') return raw;
+  if (m.includes('ai') || m.includes('gemini')) return 'בעזרת AI';
+  if (m.includes('recipe card') || m.includes('wprm') || m.includes('tasty')) return 'מכרטיס המתכון באתר';
+  if (m.includes('json-ld') || m.includes('microdata') || m.includes('wordpress') || m.includes('wp')) return 'מהאתר עצמו';
+  if (m.includes('rss') || m.includes('feed') || m.includes('print') || m.includes('amp')) return 'מהאתר עצמו';
+  return 'מהדף';
+}
 
-  if (Array.isArray(data)) {
-    for (const item of data) {
-      const found = findRecipeNodeInJsonLd(item);
-      if (found) return found;
-    }
-    return null;
+/**
+ * ציון ביטחון למועמד חילוץ: מצרכים ושלבים אמיתיים, כותרת, מנות/זמן/תמונה,
+ * ובונוס למקור מובנה. כך בוחרים את המועמד הטוב ביותר, לא את הראשון.
+ */
+export function scoreExtractedRecipe(payload: ExtractedRecipePayload): number {
+  const ings = payload.ingredients.filter((i) => !i.startsWith('###'));
+  const steps = payload.steps.filter((st) => !st.startsWith('###'));
+  let score = 0;
+  score += Math.min(ings.length, 20) * 3;
+  score += Math.min(steps.length, 15) * 3;
+  const quantified = ings.filter((i) => /\d|[½⅓⅔¼¾⅛]|חצי|רבע|כוס|כף|כפית/.test(i)).length;
+  score += ings.length > 0 ? Math.round((quantified / ings.length) * 15) : 0;
+  if (payload.title && payload.title.length >= 3) score += 10;
+  if (payload.servings || payload.yieldText) score += 5;
+  if (payload.totalTimeText || payload.prepTimeText || payload.cookTimeText) score += 4;
+  if (payload.imageUrl) score += 3;
+  if (payload.equipment.length > 0) score += 3;
+  const method = (payload.sourceMethod || '').toLowerCase();
+  if (method.includes('json-ld') || payload.sourceMethod === 'מהאתר עצמו') score += 30;
+  else if (method.includes('recipe card') || payload.sourceMethod === 'מכרטיס המתכון באתר') score += 28;
+  else if (method.includes('microdata')) score += 24;
+  else if (method.includes('wordpress') || method.includes('wp')) score += 8;
+  else if (method.includes('ai')) score += 2;
+  // עונש על שורות חשודות שנשארו
+  for (const line of [...ings, ...steps]) {
+    if (isDescriptiveNonIngredientLine(line) || isAuthorOrMetaLine(line)) score -= 12;
   }
+  if (ings.length < 2) score -= 30;
+  if (steps.length === 0) score -= 15;
+  return score;
+}
 
+function pickBestCandidate(
+  candidates: Array<ExtractedRecipePayload | null>
+): ExtractedRecipePayload | null {
+  let best: ExtractedRecipePayload | null = null;
+  let bestScore = -Infinity;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const score = scoreExtractedRecipe(candidate);
+    if (score > bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  }
+  if (best) best.sourceMethod = friendlySourceMethod(best.sourceMethod);
+  return best;
+}
+
+function findAllRecipeNodesInJsonLd(data: unknown, depth = 0): Array<Record<string, unknown>> {
+  if (!data || typeof data !== 'object' || depth > 8) return [];
+  if (Array.isArray(data)) {
+    return data.flatMap((item) => findAllRecipeNodesInJsonLd(item, depth + 1));
+  }
   const obj = data as Record<string, unknown>;
   const rawType = obj['@type'];
   const types = Array.isArray(rawType) ? rawType.map(String) : rawType ? [String(rawType)] : [];
-
+  const found: Array<Record<string, unknown>> = [];
   if (types.some((t) => t.toLowerCase() === 'recipe' || t.toLowerCase().endsWith('/recipe'))) {
-    return obj;
+    found.push(obj);
   }
-
-  if (Array.isArray(obj['@graph'])) {
-    return findRecipeNodeInJsonLd(obj['@graph']);
+  for (const value of Object.values(obj)) {
+    if (value && typeof value === 'object') {
+      found.push(...findAllRecipeNodesInJsonLd(value, depth + 1));
+    }
   }
-
-  return null;
+  return found;
 }
 
 function extractInstructionsFromJsonLd(rawInstructions: unknown): string[] {
@@ -461,15 +561,37 @@ function collectRegexMatches(html: string, regex: RegExp): string[] {
   return results;
 }
 
-function isolateMainRecipeHtml(html: string): string {
-  const withoutChrome = html
+const NOISE_BLOCK_RE =
+  /<(?:div|section|aside|ul|ol|form)[^>]*(?:class|id)=["'][^"']*(?:comment|related|sidebar|newsletter|share|social|author-bio|author-box|popup|modal|cookie|advert|promo|subscribe|follow|breadcrumb|pagination|widget)[^"']*["'][^>]*>[\s\S]*?<\/(?:div|section|aside|ul|ol|form)>/gi;
+
+function stripNoiseBlocks(html: string): string {
+  let out = html
     .replace(/<script[\s\S]*?<\/script>/gi, '\n')
     .replace(/<style[\s\S]*?<\/style>/gi, '\n')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, '\n')
     .replace(/<nav[\s\S]*?<\/nav>/gi, '\n')
     .replace(/<header[\s\S]*?<\/header>/gi, '\n')
     .replace(/<footer[\s\S]*?<\/footer>/gi, '\n')
     .replace(/<aside[\s\S]*?<\/aside>/gi, '\n')
-    .replace(/<button[\s\S]*?<\/button>/gi, '\n');
+    .replace(/<button[\s\S]*?<\/button>/gi, '\n')
+    .replace(/<form[\s\S]*?<\/form>/gi, '\n');
+  for (let i = 0; i < 3; i++) {
+    const next = out.replace(NOISE_BLOCK_RE, '\n');
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function isolateMainRecipeHtml(html: string): string {
+  const withoutChrome = stripNoiseBlocks(html);
+
+  const preferredClass =
+    /<(?:div|section|article)[^>]*class=["'][^"']*(?:wprm-recipe-container|tasty-recipes|mv-create-card|recipe-card|entry-content|post-content|article-content|recipe-content)[^"']*["'][^>]*>([\s\S]*)/i;
+  const preferred = withoutChrome.match(preferredClass);
+  if (preferred && preferred[1].length > 300) {
+    return preferred[1];
+  }
 
   const articleMatch = withoutChrome.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
   if (articleMatch && articleMatch[1].length > 300) {
@@ -482,6 +604,35 @@ function isolateMainRecipeHtml(html: string): string {
   }
 
   return withoutChrome;
+}
+
+function extractOpenGraph(html: string): { title: string; imageUrl: string } {
+  const meta = (property: string): string => {
+    const re = new RegExp(
+      '<meta[^>]*(?:property|name)=["\']' + property + '["\'][^>]*content=["\']([^"\']*)["\']' +
+        '|<meta[^>]*content=["\']([^"\']*)["\'][^>]*(?:property|name)=["\']' + property + '["\']',
+      'i'
+    );
+    const m = html.match(re);
+    return m ? decodeHtmlEntities(m[1] || m[2] || '') : '';
+  };
+  return { title: cleanDetectedRecipeTitle(meta('og:title')), imageUrl: meta('og:image') };
+}
+
+function extractDocumentTitle(html: string, ogTitle: string): string {
+  if (ogTitle) return ogTitle;
+  const h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  if (h1) {
+    const t = cleanDetectedRecipeTitle(decodeHtmlEntities(h1[1]));
+    if (t) return t;
+  }
+  const titleTag = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (titleTag) {
+    const raw = decodeHtmlEntities(titleTag[1]);
+    const firstPart = raw.split(/\s*[|\-–—]\s*/)[0];
+    return cleanDetectedRecipeTitle(firstPart.length >= 3 ? firstPart : raw);
+  }
+  return '';
 }
 
 function htmlToCleanText(html: string): string {
@@ -517,7 +668,7 @@ async function extractWithGeminiIfConfigured(
       '"title" (string), "ingredients" (array of strings with exact quantities), "equipment" (array of strings for tools/pans/appliances), ' +
       '"steps" (array of strings, prefix subheadings with "### "), "notes" (array of strings), "yieldText" (string, servings/yield if stated), "prepTimeText", "cookTimeText", "totalTimeText" (strings if stated). ' +
       'Rules: copy the exact title from the text (never an ingredient line); preserve every quantity exactly including decimals like 2.5, comma decimals, fractions and ranges like 2-3; keep ingredient group headings (for example לציפוי / להגשה) as "### heading" inside ingredients and keep following items as ingredients; if a heading and the first ingredient share one line (לציפוי: 100 גרם שוקולד / For the frosting: 100g butter), split them into "### heading" plus a separate ingredient line; keep ingredients without a quantity (שמנת חמוצה) as ingredient lines, never invent a quantity; keep each step separate, do not merge steps; equipment ONLY if explicitly mentioned in the text, never invent tools; ignore hashtags, mentions, link-in-bio and social fluff. ' +
-      'Keep original language (Hebrew/English). Ignore ads, comments, and navigation.\n\n' +
+      'Ignore the story/introduction, author name, date, ads, comments, related recipes and navigation — a long descriptive sentence without a quantity is never an ingredient. Servings/yield lines (מנות: כ-25 לביבות) go to yieldText, never to ingredients. Do not duplicate ingredients or steps. Keep original language (Hebrew/English).\n\n' +
       trimmedText;
 
     const res = await fetch(
@@ -590,9 +741,247 @@ export async function parsePlainTextForRecipe(
     cookTimeText: smart.cookTimeText,
     totalTimeText: smart.totalTimeText,
   });
-  if (candidate) return candidate;
 
-  return extractWithGeminiIfConfigured(cleanedLines, methodLabel);
+  // Gemini קיים רק כגיבוי כשאין מועמד טוב — לא כברירת מחדל ולא בעלות חדשה
+  if (!candidate || scoreExtractedRecipe(candidate) < 55) {
+    const aiCandidate = await extractWithGeminiIfConfigured(cleanedLines, methodLabel);
+    const best = pickBestCandidate([candidate, aiCandidate]);
+    if (best) return best;
+  }
+  return pickBestCandidate([candidate]);
+}
+
+function durationToHebrew(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  const m = v.match(/^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?/i);
+  if (!m) return /\d/.test(v) ? v : '';
+  const mins = Number(m[1] || 0) * 24 * 60 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
+  return mins > 0 ? mins + ' דקות' : '';
+}
+
+function candidateFromJsonLdNode(
+  recipeNode: Record<string, unknown>,
+  presetTitle: string,
+  og: { title: string; imageUrl: string }
+): ExtractedRecipePayload | null {
+  const rawTitle = typeof recipeNode.name === 'string' ? decodeHtmlEntities(recipeNode.name) : '';
+  const title = cleanDetectedRecipeTitle(rawTitle) || cleanDetectedRecipeTitle(presetTitle) || og.title;
+
+  const rawIngs = Array.isArray(recipeNode.recipeIngredient)
+    ? recipeNode.recipeIngredient
+    : Array.isArray(recipeNode.ingredients)
+    ? recipeNode.ingredients
+    : typeof recipeNode.recipeIngredient === 'string'
+    ? [recipeNode.recipeIngredient]
+    : [];
+  const ingredients = rawIngs
+    .map((i) => {
+      if (typeof i === 'string') return decodeHtmlEntities(i);
+      if (i && typeof i === 'object') {
+        const obj = i as Record<string, unknown>;
+        const text = obj.text || obj.name || obj.ingredient;
+        return typeof text === 'string' ? decodeHtmlEntities(text) : '';
+      }
+      return '';
+    })
+    .filter(Boolean);
+
+  const steps = extractInstructionsFromJsonLd(recipeNode.recipeInstructions);
+  const yieldRaw = recipeNode.recipeYield;
+  const yieldText = Array.isArray(yieldRaw)
+    ? String(yieldRaw.find((y) => /\d/.test(String(y))) ?? yieldRaw[0] ?? '')
+    : yieldRaw
+    ? String(yieldRaw)
+    : '';
+  const imageRaw = recipeNode.image;
+  const imageUrl =
+    typeof imageRaw === 'string'
+      ? imageRaw
+      : Array.isArray(imageRaw)
+      ? String((imageRaw[0] as Record<string, unknown>)?.url || imageRaw[0] || '')
+      : String((imageRaw as Record<string, unknown>)?.url || '');
+
+  if (ingredients.length === 0 && steps.length === 0) return null;
+  const smartExtras = parseRecipeAndNotes(ingredients.join('\n') + '\n' + steps.join('\n'));
+  const prep = durationToHebrew(recipeNode.prepTime);
+  const cook = durationToHebrew(recipeNode.cookTime);
+  const total =
+    durationToHebrew(recipeNode.totalTime) ||
+    (() => {
+      const p = prep.match(/(\d+)/);
+      const c = cook.match(/(\d+)/);
+      return p && c ? Number(p[1]) + Number(c[1]) + ' דקות' : smartExtras.totalTimeText || '';
+    })();
+
+  return sanitizeExtractedPayload({
+    title: title || smartExtras.title,
+    ingredients: ingredients.length > 0 ? ingredients : smartExtras.ingredients,
+    steps: steps.length > 0 ? steps : smartExtras.steps,
+    equipment: smartExtras.equipment,
+    notes: smartExtras.notes,
+    sourceMethod: 'JSON-LD',
+    yieldText: yieldText || smartExtras.yieldText,
+    servings: smartExtras.servings,
+    prepTimeText: prep || smartExtras.prepTimeText,
+    cookTimeText: cook || smartExtras.cookTimeText,
+    totalTimeText: total,
+    imageUrl: /^https?:\/\//i.test(imageUrl) ? imageUrl : og.imageUrl,
+  });
+}
+
+function candidateFromMicrodata(
+  html: string,
+  presetTitle: string,
+  og: { title: string; imageUrl: string }
+): ExtractedRecipePayload | null {
+  const microIngs = collectRegexMatches(
+    html,
+    /<[^>]*itemprop=["'](?:recipeIngredient|ingredients)["'][^>]*>([\s\S]*?)<\/(?:li|p|span|div|dd|td)>/gi
+  );
+  if (microIngs.length < 2) return null;
+
+  // הוראות: כל li עם itemprop, או li בתוך ol/ul עם itemprop
+  let microSteps = collectRegexMatches(
+    html,
+    /<li[^>]*itemprop=["']recipeInstructions["'][^>]*>([\s\S]*?)<\/li>/gi
+  );
+  if (microSteps.length === 0) {
+    const containers = collectRegexMatches(
+      html,
+      /<(?:ol|ul|div)[^>]*itemprop=["']recipeInstructions["'][^>]*>([\s\S]*?)<\/(?:ol|ul|div)>/gi
+    );
+    for (const container of containers) {
+      const items = collectRegexMatches(
+        '<li>' + container.replace(/<\/?li[^>]*>/gi, (tag) => tag) + '</li>',
+        /<li[^>]*>([\s\S]*?)<\/li>/gi
+      );
+      microSteps.push(...items);
+    }
+    if (microSteps.length === 0 && containers.length > 0) {
+      microSteps = containers.flatMap((c) => c.split(/\n+/).map((x) => x.trim()).filter(Boolean));
+    }
+  }
+
+  const itemPropText = (prop: string): string => {
+    const m = html.match(
+      new RegExp('<[^>]*itemprop=["\']' + prop + '["\'][^>]*(?:content=["\']([^"\']*)["\'])?[^>]*>([\\s\\S]*?)</[^>]+>', 'i')
+    );
+    return m ? decodeHtmlEntities(m[1] || m[2] || '') : '';
+  };
+  const itemPropAttr = (prop: string, attr: string): string => {
+    const m = html.match(
+      new RegExp('<[^>]*itemprop=["\']' + prop + '["\'][^>]*' + attr + '=["\']([^"\']*)["\']', 'i')
+    );
+    return m ? decodeHtmlEntities(m[1]) : '';
+  };
+
+  const title =
+    cleanDetectedRecipeTitle(presetTitle) ||
+    cleanDetectedRecipeTitle(itemPropText('name')) ||
+    og.title ||
+    extractDocumentTitle(html, og.title);
+  const smartExtras = parseRecipeAndNotes(microIngs.join('\n') + '\n' + microSteps.join('\n'));
+  return sanitizeExtractedPayload({
+    title: title || smartExtras.title,
+    ingredients: microIngs,
+    steps: microSteps.length > 0 ? microSteps : smartExtras.steps,
+    equipment: smartExtras.equipment,
+    notes: smartExtras.notes,
+    sourceMethod: 'Microdata',
+    yieldText: itemPropText('recipeYield') || smartExtras.yieldText,
+    servings: smartExtras.servings,
+    prepTimeText: durationToHebrew(itemPropAttr('prepTime', 'datetime') || itemPropText('prepTime')) || smartExtras.prepTimeText,
+    cookTimeText: durationToHebrew(itemPropAttr('cookTime', 'datetime') || itemPropText('cookTime')) || smartExtras.cookTimeText,
+    totalTimeText: durationToHebrew(itemPropAttr('totalTime', 'datetime') || itemPropText('totalTime')) || smartExtras.totalTimeText,
+    imageUrl: itemPropAttr('image', 'src') || itemPropAttr('image', 'content') || og.imageUrl,
+  });
+}
+
+/**
+ * כרטיסי מתכון של תוספי WordPress נפוצים:
+ * WP Recipe Maker (wprm-*), Tasty Recipes (tasty-recipes-*),
+ * Recipe Card Blocks (wp-block-recipe-card / recipe-card-*), MV Create.
+ * כותרות קבוצה נשמרות כ-### לפי סדר הופעתן.
+ */
+function extractRecipeCardItems(html: string, kind: 'ingredient' | 'instruction'): string[] {
+  const items: string[] = [];
+  const groupClass =
+    kind === 'ingredient'
+      ? '(?:wprm-recipe-ingredient-group-name|tasty-recipes-ingredients-group|mv-create-ingredients-group|recipe-card-ingredients-group)'
+      : '(?:wprm-recipe-instruction-group-name|tasty-recipes-instructions-group|mv-create-instructions-group|recipe-card-instructions-group)';
+  const itemClass =
+    kind === 'ingredient'
+      ? '(?:wprm-recipe-ingredient(?![-\\w]*group)|tasty-recipes-ingredient|mv-create-ingredients|recipe-card-ingredient|wp-block-recipe-card-ingredient)'
+      : '(?:wprm-recipe-instruction(?![-\\w]*group)|tasty-recipes-instruction|mv-create-instructions|recipe-card-instruction|wp-block-recipe-card-instruction)';
+
+  const tokenRe = new RegExp(
+    '<(li|h[2-5]|div|p)[^>]*class=["\'][^"\']*(' + groupClass + '|' + itemClass + ')[^"\']*["\'][^>]*>([\\s\\S]*?)</\\1>',
+    'gi'
+  );
+  let m: RegExpExecArray | null;
+  while ((m = tokenRe.exec(html)) !== null) {
+    const isGroup = new RegExp(groupClass, 'i').test(m[2]);
+    const text = decodeHtmlEntities(m[3]);
+    if (!text) continue;
+    if (isGroup) {
+      if (text.length <= 60) items.push('### ' + text.replace(/:\s*$/, ''));
+    } else if (m[1].toLowerCase() === 'li' || items.length === 0 || kind === 'ingredient') {
+      // div/p של קבוצת מצרכים שלמה (Tasty) מפוצל לשורות
+      const lines = text.split(/\n+/).map((x) => x.trim()).filter(Boolean);
+      if (lines.length > 1 && m[1].toLowerCase() !== 'li') items.push(...lines);
+      else items.push(text);
+    }
+  }
+
+  // גיבוי גנרי: li עם class שמכיל ingredient/instruction
+  if (items.filter((i) => !i.startsWith('###')).length < 2) {
+    const generic = collectRegexMatches(
+      stripNoiseBlocks(html),
+      new RegExp(
+        '<li[^>]*class=["\'][^"\']*' + kind + '[^"\']*["\'][^>]*>([\\s\\S]*?)</li>',
+        'gi'
+      )
+    );
+    if (generic.length > items.length) return generic;
+  }
+  return items;
+}
+
+function candidateFromRecipeCard(
+  html: string,
+  presetTitle: string,
+  og: { title: string; imageUrl: string }
+): ExtractedRecipePayload | null {
+  const cleanHtml = stripNoiseBlocks(html);
+  const ings = extractRecipeCardItems(cleanHtml, 'ingredient');
+  if (ings.filter((i) => !i.startsWith('###')).length < 2) return null;
+  const steps = extractRecipeCardItems(cleanHtml, 'instruction');
+  const cardTitleMatch = html.match(
+    /<[^>]*class=["'][^"']*(?:wprm-recipe-name|tasty-recipes-title|mv-create-title|recipe-card-title)[^"']*["'][^>]*>([\s\S]*?)<\/[^>]+>/i
+  );
+  const title =
+    cleanDetectedRecipeTitle(presetTitle) ||
+    (cardTitleMatch ? cleanDetectedRecipeTitle(decodeHtmlEntities(cardTitleMatch[1])) : '') ||
+    og.title ||
+    extractDocumentTitle(html, og.title);
+  const smartExtras = parseRecipeAndNotes(ings.join('\n') + '\n' + steps.join('\n'));
+  const yieldMatch = html.match(
+    /<[^>]*class=["'][^"']*(?:wprm-recipe-servings|tasty-recipes-yield|mv-create-yield|recipe-card-yield)[^"']*["'][^>]*>([\s\S]*?)<\/[^>]+>/i
+  );
+  return sanitizeExtractedPayload({
+    title: title || smartExtras.title,
+    ingredients: ings,
+    steps: steps.length > 0 ? steps : smartExtras.steps,
+    equipment: smartExtras.equipment,
+    notes: smartExtras.notes,
+    sourceMethod: 'Recipe Card',
+    yieldText: (yieldMatch ? decodeHtmlEntities(yieldMatch[1]) : '') || smartExtras.yieldText,
+    servings: smartExtras.servings,
+    prepTimeText: smartExtras.prepTimeText,
+    cookTimeText: smartExtras.cookTimeText,
+    totalTimeText: smartExtras.totalTimeText,
+    imageUrl: og.imageUrl,
+  });
 }
 
 export async function parseHtmlForRecipe(
@@ -602,169 +991,58 @@ export async function parseHtmlForRecipe(
 ): Promise<ExtractedRecipePayload | null> {
   if (!html || isBlockedPage(html)) return null;
 
-  // 1. Schema.org JSON-LD
+  const og = extractOpenGraph(html);
+  const candidates: Array<ExtractedRecipePayload | null> = [];
+
+  // 1. Schema.org JSON-LD — כל צמתי המתכון, כולל @graph ומערכים מקוננים
   const ldRegex = /<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi;
   let ldMatch: RegExpExecArray | null;
   while ((ldMatch = ldRegex.exec(html)) !== null) {
     try {
-      const rawBlock = ldMatch[1].trim();
-      const parsedJson = JSON.parse(rawBlock);
-      const recipeNode = findRecipeNodeInJsonLd(parsedJson);
-      if (recipeNode) {
-        const rawTitle = typeof recipeNode.name === 'string' ? decodeHtmlEntities(recipeNode.name) : presetTitle;
-        const title = cleanDetectedRecipeTitle(rawTitle);
-
-        const rawIngs = Array.isArray(recipeNode.recipeIngredient)
-          ? recipeNode.recipeIngredient
-          : Array.isArray(recipeNode.ingredients)
-          ? recipeNode.ingredients
-          : [];
-        const ingredients = rawIngs
-          .map((i) => (typeof i === 'string' ? decodeHtmlEntities(i) : ''))
-          .filter(Boolean);
-
-        const steps = extractInstructionsFromJsonLd(recipeNode.recipeInstructions);
-        const yieldRaw = recipeNode.recipeYield;
-        const yieldText = Array.isArray(yieldRaw)
-          ? String(yieldRaw.find((y) => /\d/.test(String(y))) ?? yieldRaw[0] ?? '')
-          : yieldRaw
-          ? String(yieldRaw)
-          : '';
-        const durationText = (v: unknown) => {
-          if (typeof v !== 'string') return '';
-          const m = v.match(/^P(?:\d+D)?T(?:(\d+)H)?(?:(\d+)M)?/i);
-          if (!m) return v;
-          const mins = Number(m[1] || 0) * 60 + Number(m[2] || 0);
-          return mins > 0 ? mins + ' דקות' : '';
-        };
-        const imageRaw = recipeNode.image;
-        const imageUrl = typeof imageRaw === 'string' ? imageRaw
-          : Array.isArray(imageRaw) ? String((imageRaw[0] as Record<string, unknown>)?.url || imageRaw[0] || '')
-          : String((imageRaw as Record<string, unknown>)?.url || '');
-
-        if (ingredients.length > 0 || steps.length > 0) {
-          const smartExtras = parseRecipeAndNotes(ingredients.join('\n') + '\n' + steps.join('\n'));
-          const candidate = sanitizeExtractedPayload({
-            title: title || smartExtras.title,
-            ingredients: ingredients.length > 0 ? ingredients : smartExtras.ingredients,
-            steps: steps.length > 0 ? steps : smartExtras.steps,
-            equipment: smartExtras.equipment,
-            notes: smartExtras.notes,
-            sourceMethod: methodLabel + ' • JSON-LD',
-            yieldText: yieldText || smartExtras.yieldText,
-            servings: smartExtras.servings,
-            prepTimeText: durationText(recipeNode.prepTime) || smartExtras.prepTimeText,
-            cookTimeText: durationText(recipeNode.cookTime) || smartExtras.cookTimeText,
-            totalTimeText:
-              durationText(recipeNode.totalTime) ||
-              (() => {
-                const prep = durationText(recipeNode.prepTime).match(/(\d+)/);
-                const cook = durationText(recipeNode.cookTime).match(/(\d+)/);
-                return prep && cook
-                  ? Number(prep[1]) + Number(cook[1]) + ' דקות'
-                  : smartExtras.totalTimeText || '';
-              })(),
-            imageUrl: /^https?:\/\//i.test(imageUrl) ? imageUrl : '',
-          });
-          if (candidate) return candidate;
-        }
+      const parsedJson = JSON.parse(ldMatch[1].trim());
+      for (const node of findAllRecipeNodesInJsonLd(parsedJson)) {
+        candidates.push(candidateFromJsonLdNode(node, presetTitle, og));
       }
     } catch {
-      // המשך לבלוק הבא
+      // בלוק JSON פגום — ממשיכים לאסטרטגיות הבאות
     }
   }
 
-  // 2. HTML Microdata
-  const microIngs = collectRegexMatches(
-    html,
-    /<[^>]*itemprop=["'](?:recipeIngredient|ingredients)["'][^>]*>([\s\S]*?)<\/(?:li|p|span|div|dd)>/gi
-  );
-  const microSteps = collectRegexMatches(
-    html,
-    /<[^>]*itemprop=["']recipeInstructions["'][^>]*>([\s\S]*?)<\/(?:li|p|div|ol)>/gi
-  );
+  // 2. Microdata
+  candidates.push(candidateFromMicrodata(html, presetTitle, og));
 
-  if (microIngs.length >= 2) {
-    const titleMatch = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-    const title = cleanDetectedRecipeTitle(
-      presetTitle || (titleMatch ? decodeHtmlEntities(titleMatch[1]) : '')
-    );
-    const smartExtras = parseRecipeAndNotes(microIngs.join('\n') + '\n' + microSteps.join('\n'));
-    const candidate = sanitizeExtractedPayload({
-      title: title || smartExtras.title,
-      ingredients: microIngs,
-      steps: microSteps.length > 0 ? microSteps : smartExtras.steps,
-      equipment: smartExtras.equipment,
-      notes: smartExtras.notes,
-      sourceMethod: methodLabel + ' • Microdata',
-      yieldText: smartExtras.yieldText,
-      servings: smartExtras.servings,
-      prepTimeText: smartExtras.prepTimeText,
-      cookTimeText: smartExtras.cookTimeText,
-      totalTimeText: smartExtras.totalTimeText,
-    });
-    if (candidate) return candidate;
-  }
+  // 3. כרטיס מתכון של תוסף WordPress
+  candidates.push(candidateFromRecipeCard(html, presetTitle, og));
 
-  // 3. WordPress Recipe Maker / Tasty Recipes / MV Create
-  const wprmIngs = collectRegexMatches(
-    html,
-    /<li[^>]*class=["'][^"']*(?:wprm-recipe-ingredient|tasty-recipes-ingredients|mv-create-ingredients)[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi
-  );
-  const wprmSteps = collectRegexMatches(
-    html,
-    /<li[^>]*class=["'][^"']*(?:wprm-recipe-instruction|tasty-recipes-instructions|mv-create-instructions)[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi
-  );
-
-  if (wprmIngs.length >= 2) {
-    const titleMatch = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-    const title = cleanDetectedRecipeTitle(
-      presetTitle || (titleMatch ? decodeHtmlEntities(titleMatch[1]) : '')
-    );
-    const smartExtras = parseRecipeAndNotes(wprmIngs.join('\n') + '\n' + wprmSteps.join('\n'));
-    const candidate = sanitizeExtractedPayload({
-      title: title || smartExtras.title,
-      ingredients: wprmIngs,
-      steps: wprmSteps.length > 0 ? wprmSteps : smartExtras.steps,
-      equipment: smartExtras.equipment,
-      notes: smartExtras.notes,
-      sourceMethod: methodLabel + ' • Recipe Card',
-      yieldText: smartExtras.yieldText,
-      servings: smartExtras.servings,
-      prepTimeText: smartExtras.prepTimeText,
-      cookTimeText: smartExtras.cookTimeText,
-      totalTimeText: smartExtras.totalTimeText,
-    });
-    if (candidate) return candidate;
-  }
-
-  // 4. בידוד תוכן המתכון + ניתוח חכם / AI
-  const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-  const detectedH1 = h1Match ? cleanDetectedRecipeTitle(decodeHtmlEntities(h1Match[1])) : '';
-  const effectiveTitle = cleanDetectedRecipeTitle(presetTitle) || detectedH1;
-
+  // 4. כותרות עבריות/אנגליות + heuristic על תוכן נקי מרעשים
+  const effectiveTitle = cleanDetectedRecipeTitle(presetTitle) || extractDocumentTitle(html, og.title);
   const cleanText = htmlToCleanText(html);
   const smart = parseRecipeAndNotes((effectiveTitle ? effectiveTitle + '\n' : '') + cleanText);
-  const localCandidate = sanitizeExtractedPayload({
-    title: effectiveTitle || smart.title,
-    ingredients: smart.ingredients,
-    steps: smart.steps,
-    equipment: smart.equipment,
-    notes: smart.notes,
-    sourceMethod: methodLabel + ' • Smart Parser',
-    yieldText: smart.yieldText,
-    servings: smart.servings,
-    prepTimeText: smart.prepTimeText,
-    cookTimeText: smart.cookTimeText,
-    totalTimeText: smart.totalTimeText,
-  });
-  if (localCandidate) return localCandidate;
+  candidates.push(
+    sanitizeExtractedPayload({
+      title: effectiveTitle || smart.title,
+      ingredients: smart.ingredients,
+      steps: smart.steps,
+      equipment: smart.equipment,
+      notes: smart.notes,
+      sourceMethod: methodLabel + ' Smart Parser',
+      yieldText: smart.yieldText,
+      servings: smart.servings,
+      prepTimeText: smart.prepTimeText,
+      cookTimeText: smart.cookTimeText,
+      totalTimeText: smart.totalTimeText,
+      imageUrl: og.imageUrl,
+    })
+  );
 
+  const best = pickBestCandidate(candidates);
+  if (best && scoreExtractedRecipe(best) >= 55) return best;
+
+  // 5. Gemini קיים רק כגיבוי אם כבר מוגדר ואין מועמד טוב
   const aiCandidate = await extractWithGeminiIfConfigured(cleanText, methodLabel);
-  if (aiCandidate) return aiCandidate;
-
-  return null;
+  return pickBestCandidate([best, aiCandidate]);
 }
+
 
 async function tryWordPressRestApi(parsedUrl: URL): Promise<ExtractedRecipePayload> {
   const segments = parsedUrl.pathname.split('/').filter(Boolean);
@@ -827,7 +1105,13 @@ async function tryWordPressRestApi(parsedUrl: URL): Promise<ExtractedRecipePaylo
     })()
   );
 
-  return firstFulfilled(wpTasks);
+  const settled = await Promise.allSettled(wpTasks);
+  const candidates = settled
+    .filter((r): r is PromiseFulfilledResult<ExtractedRecipePayload> => r.status === 'fulfilled')
+    .map((r) => r.value);
+  const best = pickBestCandidate(candidates);
+  if (!best) throw new Error('No recipe via WordPress API');
+  return best;
 }
 
 interface DirectOutcome {
@@ -881,97 +1165,13 @@ async function tryDirectHtmlVariants(normalizedUrl: string): Promise<ExtractedRe
   });
   return firstFulfilled(tasks);
 }
-async function tryWaybackMachine(normalizedUrl: string): Promise<ExtractedRecipePayload> {
-  const availRes = await safeFetchText(
-    'https://archive.org/wayback/available?url=' + encodeURIComponent(normalizedUrl),
-    { Accept: 'application/json' },
-    9000
-  );
-  if (!availRes.ok) throw new Error('Wayback API unavailable');
-  const availJson = JSON.parse(availRes.text);
-  const closestUrl: string | undefined = availJson?.archived_snapshots?.closest?.url;
-  if (!closestUrl) throw new Error('No Wayback snapshot');
-
-  const rawSnapshotUrl = closestUrl
-    .replace(/^http:/i, 'https:')
-    .replace(/\/web\/(\d+)\//, '/web/$1id_/');
-
-  const snapRes = await safeFetchText(rawSnapshotUrl, { Accept: 'text/html' }, 11000);
-  if (!snapRes.ok) throw new Error('Wayback snapshot fetch failed');
-  const html = snapRes.text;
-  const extracted = await parseHtmlForRecipe(html, 'Web Archive');
-  if (!extracted) throw new Error('No recipe in Wayback snapshot');
-  return extracted;
-}
-
-async function tryProxyAndCloudReaders(normalizedUrl: string): Promise<ExtractedRecipePayload> {
-  const tasks: Array<Promise<ExtractedRecipePayload>> = [
-    (async () => {
-      const res = await safeFetchText(
-        'https://api.allorigins.win/get?url=' + encodeURIComponent(normalizedUrl),
-        { Accept: 'application/json' },
-        10000
-      );
-      if (!res.ok) throw new Error('AllOrigins failed');
-      const json = JSON.parse(res.text);
-      const html = typeof json?.contents === 'string' ? json.contents : '';
-      const extracted = await parseHtmlForRecipe(html, 'Cloud Proxy 1');
-      if (!extracted) throw new Error('No recipe in AllOrigins');
-      return extracted;
-    })(),
-
-    (async () => {
-      const res = await safeFetchText(
-        'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(normalizedUrl),
-        { Accept: 'text/html' },
-        10000
-      );
-      if (!res.ok) throw new Error('CodeTabs failed');
-      const html = res.text;
-      const extracted = await parseHtmlForRecipe(html, 'Cloud Proxy 2');
-      if (!extracted) throw new Error('No recipe in CodeTabs');
-      return extracted;
-    })(),
-
-    (async () => {
-      const res = await safeFetchText(
-        'https://s.jina.ai/' + encodeURIComponent(normalizedUrl),
-        { Accept: 'text/plain' },
-        12000
-      );
-      if (!res.ok) throw new Error('Jina Search failed');
-      const txt = res.text;
-      const extracted = await parsePlainTextForRecipe(txt, 'Search Index Cache');
-      if (!extracted) throw new Error('No recipe in Jina Search');
-      return extracted;
-    })(),
-
-    (async () => {
-      const res = await safeFetchText(
-        'https://r.jina.ai/' + normalizedUrl,
-        {
-          Accept: 'text/plain, text/markdown;q=0.9',
-          'X-Return-Format': 'markdown',
-          'X-Timeout': '12',
-        },
-        13000
-      );
-      if (!res.ok) throw new Error('Jina Reader failed');
-      const markdownText = res.text;
-      const extracted = await parsePlainTextForRecipe(markdownText, 'Cloud Reader');
-      if (!extracted) throw new Error('No recipe in Jina Reader');
-      return extracted;
-    })(),
-  ];
-
-  return firstFulfilled(tasks);
-}
-
 export async function fetchRecipeFromUrlSmart(rawUrl: string): Promise<ExtractedRecipePayload> {
   const parsedUrl = assertPublicHttpUrl(rawUrl);
   const normalizedUrl = parsedUrl.toString();
   await assertHostResolvesPublic(parsedUrl);
 
+  // מקורות לגיטימיים בלבד: הדף עצמו וה-API הציבורי של האתר (WordPress).
+  // לא עוקפים חסימות בוטים בפרוקסי/קוראים חיצוניים/ארכיון.
   const [direct, wp] = await Promise.all([
     tryDirectMain(normalizedUrl),
     tryWordPressRestApi(parsedUrl).then(
@@ -979,39 +1179,45 @@ export async function fetchRecipeFromUrlSmart(rawUrl: string): Promise<Extracted
       () => null
     ),
   ]);
-  const first = direct.payload || wp;
-  if (first) {
-    first.sourceUrl = cleanSourceUrl(first.sourceUrl) || cleanSourceUrl(normalizedUrl);
-    return first;
+
+  const best = pickBestCandidate([direct.payload, wp]);
+  if (best) {
+    best.sourceUrl = cleanSourceUrl(best.sourceUrl) || cleanSourceUrl(normalizedUrl);
+    return best;
   }
-  // הדף נטען בהצלחה אבל אין בו מתכון: זו לא חומת אש
-  if (direct.status >= 200 && direct.status < 300 && !direct.blocked) {
+
+  if (direct.blocked) {
     throw new RecipeFetchError(
-      'not_found',
-      'לא נמצא מתכון בעמוד הזה. ודא שהקישור מוביל לדף מתכון, או הדבק את הטקסט בלשונית "הדבק טקסט / בלוג".'
+      'blocked',
+      'האתר חוסם גישה אוטומטית, ולא עוקפים את החסימה. אפשר להעתיק את המתכון מהדף ולהדביק בלשונית "הדבק טקסט / בלוג", או לצלם את המתכון ולהעלות תמונה.'
     );
   }
   if (direct.status === 404 || direct.status === 410) {
-    throw new RecipeFetchError('not_found', 'הדף בקישור לא נמצא (404). בדוק שהקישור נכון.');
-  }
-  try {
-    const fallback = await firstFulfilled([
-      tryDirectHtmlVariants(normalizedUrl),
-      tryWaybackMachine(normalizedUrl),
-      tryProxyAndCloudReaders(normalizedUrl),
-    ]);
-    fallback.sourceUrl = cleanSourceUrl(fallback.sourceUrl) || cleanSourceUrl(normalizedUrl);
-    return fallback;
-  } catch {
-    if (direct.blocked) {
-      throw new RecipeFetchError(
-        'blocked',
-        'האתר חוסם גישה אוטומטית. ניתן להעתיק את המתכון מהדף ולהדביק בלשונית "הדבק טקסט / בלוג".'
-      );
-    }
     throw new RecipeFetchError(
-      'network',
-      'לא הצלחנו להגיע לאתר. בדוק את הקישור והחיבור ונסה שוב, או הדבק את הטקסט בלשונית "הדבק טקסט / בלוג".'
+      'not_found',
+      'הדף בקישור לא נמצא. בדוק שהקישור נכון ומוביל לדף מתכון.'
     );
   }
+
+  // הדף נטען אבל לא נמצא בו מתכון מובנה: מנסים פורמטים ציבוריים של אותו אתר
+  // (הדפסה/AMP/RSS) לפני שמוותרים. לא מנסים זאת כשהאתר חסם.
+  if (!direct.networkError) {
+    try {
+      const variant = await tryDirectHtmlVariants(normalizedUrl);
+      variant.sourceUrl = cleanSourceUrl(variant.sourceUrl) || cleanSourceUrl(normalizedUrl);
+      variant.sourceMethod = friendlySourceMethod(variant.sourceMethod);
+      return variant;
+    } catch {
+      // ממשיכים לשגיאה ברורה למטה
+    }
+    throw new RecipeFetchError(
+      'not_found',
+      'לא נמצא מתכון בעמוד הזה. ודא שהקישור מוביל לדף מתכון, או הדבק את הטקסט בלשונית "הדבק טקסט / בלוג", או צלם את המתכון והעלה תמונה.'
+    );
+  }
+
+  throw new RecipeFetchError(
+    'network',
+    'לא הצלחנו להגיע לאתר — ייתכן שאין חיבור או שהקישור שגוי. בדוק ונסה שוב, או הדבק את הטקסט בלשונית "הדבק טקסט / בלוג", או צלם את המתכון והעלה תמונה.'
+  );
 }

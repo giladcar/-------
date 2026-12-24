@@ -364,7 +364,7 @@ export function formatCleanNumber(num: number): string {
 export function cleanRecipeLinePrefix(line: string): string {
   return line
     .trim()
-    .replace(/^(?:[•*▪▫·]+\s*|[-–—]+\s*(?=[א-תA-Za-z]))/, '')
+    .replace(/^(?:[•*▪▫·]+\s*|[-–—]+\s+(?=[א-תA-Za-z0-9½⅓⅔¼¾⅛])|[-–—]+(?=[א-תA-Za-z]))/, '')
     .trim();
 }
 
@@ -415,6 +415,54 @@ export function isNoQuantityIngredientLine(line: string): boolean {
   return /^(?:שמנת\s+(?:חמוצה|מתוקה|להקצפה)|שמנת|מלח(?:\s+ופלפל(?:\s+שחור)?)?|פלפל\s+שחור|שמן\s+זית|שמן|סוכר|אבקת\s+סוכר|קקאו|קינמון|פטרוזיליה(?:\s+קצוצה)?|כוסברה(?:\s+קצוצה)?|שמיר(?:\s+קצוץ)?|בזיליקום|אגוזים\s+קצוצים|שקדים\s+פרוסים|פירורי\s+לחם|גבינה\s+מגורדת|פרמזן\s+מגורד|מיץ\s+לימון|גרידת\s+לימון|תמצית\s+וניל|אבקת\s+אפייה|סודה\s+לשתייה|sour\s+cream|heavy\s+cream|salt(?:\s+and\s+pepper)?|black\s+pepper|olive\s+oil|powdered\s+sugar|vanilla\s+extract|baking\s+powder)$/i.test(
     s
   );
+}
+
+
+/** שורת מחבר/תאריך/מטא של אתר — לא מצרך ולא שלב. למשל "חן במטבח", "מאת: ..." */
+export function isAuthorOrMetaLine(line: string): boolean {
+  const s = cleanRecipeLinePrefix(line).replace(/^#{1,6}\s*/, '').trim();
+  if (!s) return true;
+  if (/^(?:מאת|המתכון\s+של|מתכון\s+של|כותב(?:ת)?|מחבר(?:ת)?|author|by)\s*[:\-–]?\s+\S/i.test(s)) return true;
+  if (/^[א-ת]{2,15}(?:\s+[א-ת]{2,15})?\s+במטבח$/.test(s)) return true;
+  if (/^(?:פורסם|עודכן|נכתב|תאריך\s+פרסום|published|updated|posted)\b/i.test(s)) return true;
+  if (/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$/.test(s)) return true;
+  if (/^(?:קטגוריה|קטגוריות|תגיות|זמן\s+קריאה|category|categories|tags?)\s*:?\s*$/i.test(s)) return true;
+  if (/^(?:קטגוריה|קטגוריות|תגיות|category|categories|tags?)\s*:/i.test(s)) return true;
+  if (/^(?:name|author|description|שם|מחבר(?:ת)?|תיאור)\s*:\s*\S/i.test(s)) return true;
+  if (/^(?:שתפו|שיתוף|הדפסה|שמירת\s+מתכון|דירוג|הצביעו|share|print|rate\s+this)\b/i.test(s) && s.length <= 40) return true;
+  return false;
+}
+
+/** כותרת/שורת מנות — מידע על כמות, לא מצרך. למשל "מנות", "כ-25 לביבות כתיבה" */
+export function isServingsMetaLine(line: string): boolean {
+  const s = cleanRecipeLinePrefix(line).replace(/^#{1,6}\s*/, '').trim();
+  if (/^(?:מספר\s+)?(?:מנות|סועדים|כמות|תפוקה|servings?|yield)\s*:?\s*$/i.test(s)) return true;
+  if (/^(?:מספר\s+)?(?:מנות|סועדים|כמות|תפוקה|servings?|yield)\s*:\s*.{1,60}$/i.test(s)) return true;
+  if (/^(?:כ[-\u05BE]?\s*)?\d+(?:\s*[-–]\s*\d+)?\s+(?:לביבות|קציצות|עוגיות|מאפינס|פנקייקים|לחמניות|בורקסים|כדורים|יחידות|מנות|סועדים)\s+(?:כתיבה|יוצאות|יוצאים|מהכמות)/i.test(s)) return true;
+  if (/^כ[-\u05BE]\s*\d+(?:\s*[-–]\s*\d+)?\s+(?:לביבות|קציצות|עוגיות|מאפינס|פנקייקים|לחמניות|בורקסים|כדורים|יחידות|מנות|סועדים)(?:\s|$)/i.test(s)) return true;
+  return false;
+}
+
+const STORY_MARKER_RE =
+  /(?:למרות|כולנו|אני\s+(?:ממליצה|ממליץ|אוהבת|אוהב|חושבת|חושב|בטוחה|בטוח)|ממליצה|ממליץ|תרצו|תפסיקו|האלה|האלו|בחג|לכל\s+השנה|קריספיות|נימוחות|מבחוץ|מבפנים|אצלי\s+בבית|אצלנו|בילדות|סבתא\s+שלי|אמא\s+שלי|הכי\s+טעים|אי\s+אפשר\s+להפסיק|this\s+recipe\s+is|my\s+(?:family|grandma|mom)|you\s+will\s+love|these\s+are\s+the\s+best)/i;
+
+/**
+ * משפט הקדמה/סיפור תיאורי בלי כמות — לא מצרך.
+ * מצרך אמיתי בלי כמות הוא קצר ("שמן לטיגון", "מלח לפי הטעם") ולא משפט שלם עם נקודה.
+ */
+export function isDescriptiveNonIngredientLine(line: string): boolean {
+  const s = cleanRecipeLinePrefix(line).replace(/^#{1,6}\s*/, '').trim();
+  if (!s) return true;
+  if (isAuthorOrMetaLine(s) || isServingsMetaLine(s)) return true;
+  if (INGREDIENT_START_RE.test(s)) return false;
+  if (isNoQuantityIngredientLine(s)) return false;
+  const words = s.split(/\s+/).filter(Boolean);
+  if (words.length < 5) return false;
+  const endsSentence = /[.!?]$/.test(s);
+  if (STORY_MARKER_RE.test(s) && (endsSentence || words.length >= 7)) return true;
+  if (endsSentence && words.length >= 7 && !COOKING_VERB_RE.test(s)) return true;
+  if (words.length >= 11 && !COOKING_VERB_RE.test(s)) return true;
+  return false;
 }
 
 function looksLikeIngredientRemainder(rest: string, headingIsKnownGroup: boolean): boolean {
@@ -1319,11 +1367,12 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     .map((l) => cleanRecipeLinePrefix(l))
     .filter((l) => l.length > 0);
 
-  const ingredientHeaders = /^(?:ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|ingredients?)\s*:?\s*$/i;
+  const ingredientHeaders =
+    /^(?:ה?מצרכים(?:\s+(?:להכנת|ל|עבור)\s+.{1,50})?|ה?מרכיבים(?:\s+(?:להכנת|ל)\s+.{1,50})?|רכיבים|חומרים|מה\s+צריך|ingredients?(?:\s+for\s+.{1,50})?)\s*:?\s*$/i;
   const stepHeaders =
-    /^(?:אופן ההכנה|אופן הכנה|הכנה|שלבי הכנה|הוראות הכנה|הוראות|instructions?|directions?|steps?|method)\s*:?\s*$/i;
+    /^(?:אופן ההכנה|אופן הכנה|הכנה|שלבי הכנה|הוראות הכנה|הוראות|איך\s+מכינים(?:\s+.{1,50})?|אופן\s+ההכנה\s+של\s+.{1,50}|instructions?|directions?|steps?|method|how\s+to\s+make(?:\s+.{1,50})?)\s*:?\s*\??\s*$/i;
   const fluffPatterns =
-    /(השאירו תגובה|שתפו בתגובות|שמרו את הפוסט|שמרו למאוחר|לינק[^\n]{0,20}בביו|קישור[^\n]{0,20}בביו|הקישור בביו|תייגו|עקבו אחרי|בתיאבון|שמור מתכון|הדפס מתכון|לחצו כאן|save this post|link in bio|follow for more|tag a friend|subscribe|cookie|privacy|all rights reserved|^#[^\s]+(?:\s+#[^\s]+)*(?:\s+@\S+)?$)/i;
+    /(השאירו תגובה|שתפו בתגובות|כנסו לתגובות|שתפו גם אותנו|אהבתם\? שתפו|מתלבטים אם המתכון|שמרו את הפוסט|שמרו למאוחר|לינק[^\n]{0,20}בביו|קישור[^\n]{0,20}בביו|הקישור בביו|תייגו|עקבו אחרי|בתיאבון|שמור מתכון|הדפס מתכון|לחצו כאן|save this post|link in bio|follow for more|tag a friend|subscribe|cookie|privacy|all rights reserved|^#[^\s]+(?:\s+#[^\s]+)*(?:\s+@\S+)?$)/i;
 
   let section: 'unknown' | 'ingredients' | 'steps' = 'unknown';
   let inIngredientGroup = false;
@@ -1418,6 +1467,10 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
   for (let i = 0; i < lines.length; i++) {
     const rawLine = stripTimerUiArtifacts(lines[i]);
     if (!rawLine || fluffPatterns.test(rawLine)) continue;
+    // הקדמה/סיפור, מחבר, תאריך וכותרת מנות אינם מצרכים ואינם שלבים
+    if (isAuthorOrMetaLine(rawLine) || isServingsMetaLine(rawLine)) continue;
+    if (section !== 'steps' && isDescriptiveNonIngredientLine(rawLine)) continue;
+    if (section === 'steps' && steps.length === 0 && isDescriptiveNonIngredientLine(rawLine)) continue;
 
     if (/^0?\d{1,2}$/.test(rawLine)) {
       section = 'steps';
@@ -1439,7 +1492,7 @@ export function extractRecipeFromText(rawText: string): { ingredients: string[];
     }
 
     // שורת מנות/זמן בלבד אינה מצרך ואינה שלב (נשמרת בשדות מובנים ב-parser)
-    if (/^(?:(?:מספר\s+)?מנות|סועדים|servings?|serves|yield)\s*:\s*\d+(?:\s*[-–]\s*\d+)?\s*(?:מנות|סועדים|servings?)?\s*$/i.test(rawLine) ||
+    if (/^(?:(?:מספר\s+)?מנות|סועדים|servings?|serves|yield)\s*:\s*.{1,60}$/i.test(rawLine) ||
         /^(?:כ-?\s*)?\d+(?:\s*[-–]\s*\d+)?\s+(?:מנות|סועדים|servings?)\s*$/i.test(rawLine) ||
         /^(?:זמן\s+(?:הכנה|אפייה|אפיה|בישול|כולל|כללי)|prep(?:aration)?\s+time|cook(?:ing)?\s+time|total\s+time)\s*:\s*.+$/i.test(rawLine)) {
       continue;
