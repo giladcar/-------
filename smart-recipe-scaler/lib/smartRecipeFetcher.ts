@@ -423,7 +423,8 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
 /** שם מקור בשפה פשוטה, בלי ז'רגון טכני */
 export function friendlySourceMethod(raw: string | undefined): string {
   const m = (raw || '').toLowerCase();
-  if (raw === 'מהאתר עצמו' || raw === 'מכרטיס המתכון באתר' || raw === 'מהדף' || raw === 'בעזרת AI') return raw;
+  if (raw === 'מהאתר עצמו' || raw === 'מכרטיס המתכון באתר' || raw === 'מהדף' || raw === 'בעזרת AI' || raw === 'דרך מסלול גיבוי') return raw;
+  if (m.includes('proxy') || m.includes('archive') || m.includes('reader') || m.includes('gateway') || m.includes('cache') || m.includes('wayback') || m.includes('jina')) return 'דרך מסלול גיבוי';
   if (m.includes('ai') || m.includes('gemini')) return 'בעזרת AI';
   if (m.includes('recipe card') || m.includes('wprm') || m.includes('tasty')) return 'מכרטיס המתכון באתר';
   if (m.includes('json-ld') || m.includes('microdata') || m.includes('wordpress') || m.includes('wp')) return 'מהאתר עצמו';
@@ -1165,13 +1166,112 @@ async function tryDirectHtmlVariants(normalizedUrl: string): Promise<ExtractedRe
   });
   return firstFulfilled(tasks);
 }
+async function tryWaybackMachine(normalizedUrl: string): Promise<ExtractedRecipePayload> {
+  const availRes = await safeFetchText(
+    'https://archive.org/wayback/available?url=' + encodeURIComponent(normalizedUrl),
+    { Accept: 'application/json' },
+    9000
+  );
+  if (!availRes.ok) throw new Error('Wayback API unavailable');
+  const availJson = JSON.parse(availRes.text);
+  const closestUrl: string | undefined = availJson?.archived_snapshots?.closest?.url;
+  if (!closestUrl) throw new Error('No Wayback snapshot');
+
+  const rawSnapshotUrl = closestUrl
+    .replace(/^http:/i, 'https:')
+    .replace(/\/web\/(\d+)\//, '/web/$1id_/');
+
+  const snapRes = await safeFetchText(rawSnapshotUrl, { Accept: 'text/html' }, 11000);
+  if (!snapRes.ok) throw new Error('Wayback snapshot fetch failed');
+  const html = snapRes.text;
+  const extracted = await parseHtmlForRecipe(html, 'Web Archive');
+  if (!extracted) throw new Error('No recipe in Wayback snapshot');
+  extracted.sourceMethod = 'דרך מסלול גיבוי';
+  return extracted;
+}
+
+async function tryProxyAndCloudReaders(normalizedUrl: string): Promise<ExtractedRecipePayload> {
+  const tasks: Array<Promise<ExtractedRecipePayload>> = [
+    (async () => {
+      const res = await safeFetchText(
+        'https://api.allorigins.win/get?url=' + encodeURIComponent(normalizedUrl),
+        { Accept: 'application/json' },
+        10000
+      );
+      if (!res.ok) throw new Error('AllOrigins failed');
+      const json = JSON.parse(res.text);
+      const html = typeof json?.contents === 'string' ? json.contents : '';
+      const extracted = await parseHtmlForRecipe(html, 'Cloud Proxy 1');
+      if (!extracted) throw new Error('No recipe in AllOrigins');
+      extracted.sourceMethod = 'דרך מסלול גיבוי';
+      return extracted;
+    })(),
+
+    (async () => {
+      const res = await safeFetchText(
+        'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(normalizedUrl),
+        { Accept: 'text/html' },
+        10000
+      );
+      if (!res.ok) throw new Error('CodeTabs failed');
+      const html = res.text;
+      const extracted = await parseHtmlForRecipe(html, 'Cloud Proxy 2');
+      if (!extracted) throw new Error('No recipe in CodeTabs');
+      extracted.sourceMethod = 'דרך מסלול גיבוי';
+      return extracted;
+    })(),
+
+    (async () => {
+      const res = await safeFetchText(
+        'https://s.jina.ai/' + encodeURIComponent(normalizedUrl),
+        { Accept: 'text/plain' },
+        12000
+      );
+      if (!res.ok) throw new Error('Jina Search failed');
+      const txt = res.text;
+      const extracted = await parsePlainTextForRecipe(txt, 'Search Index Cache');
+      if (!extracted) throw new Error('No recipe in Jina Search');
+      extracted.sourceMethod = 'דרך מסלול גיבוי';
+      return extracted;
+    })(),
+
+    (async () => {
+      const res = await safeFetchText(
+        'https://r.jina.ai/' + normalizedUrl,
+        {
+          Accept: 'text/plain, text/markdown;q=0.9',
+          'X-Return-Format': 'markdown',
+          'X-Timeout': '12',
+        },
+        13000
+      );
+      if (!res.ok) throw new Error('Jina Reader failed');
+      const markdownText = res.text;
+      const extracted = await parsePlainTextForRecipe(markdownText, 'Cloud Reader');
+      if (!extracted) throw new Error('No recipe in Jina Reader');
+      extracted.sourceMethod = 'דרך מסלול גיבוי';
+      return extracted;
+    })(),
+  ];
+
+  const settled = await Promise.allSettled(tasks);
+  const candidates = settled
+    .filter((r): r is PromiseFulfilledResult<ExtractedRecipePayload> => r.status === 'fulfilled')
+    .map((r) => r.value);
+  const best = pickBestCandidate(candidates);
+  if (!best) throw new Error('No recipe via proxy/cloud readers');
+  best.sourceMethod = 'דרך מסלול גיבוי';
+  return best;
+}
+
 export async function fetchRecipeFromUrlSmart(rawUrl: string): Promise<ExtractedRecipePayload> {
   const parsedUrl = assertPublicHttpUrl(rawUrl);
   const normalizedUrl = parsedUrl.toString();
   await assertHostResolvesPublic(parsedUrl);
 
-  // מקורות לגיטימיים בלבד: הדף עצמו וה-API הציבורי של האתר (WordPress).
-  // לא עוקפים חסימות בוטים בפרוקסי/קוראים חיצוניים/ארכיון.
+  // קודם הדרכים הרגילות: הדף עצמו וה-API הציבורי של האתר (WordPress).
+  // מסלולי העוקף (ארכיון/פרוקסי/קוראים חיצוניים) נכנסים רק כגיבוי נוסף
+  // כשלא נמצא מתכון בדרכים הרגילות, עם אותו ניקוי וציון ביטחון.
   const [direct, wp] = await Promise.all([
     tryDirectMain(normalizedUrl),
     tryWordPressRestApi(parsedUrl).then(
@@ -1186,12 +1286,6 @@ export async function fetchRecipeFromUrlSmart(rawUrl: string): Promise<Extracted
     return best;
   }
 
-  if (direct.blocked) {
-    throw new RecipeFetchError(
-      'blocked',
-      'האתר חוסם גישה אוטומטית, ולא עוקפים את החסימה. אפשר להעתיק את המתכון מהדף ולהדביק בלשונית "הדבק טקסט / בלוג", או לצלם את המתכון ולהעלות תמונה.'
-    );
-  }
   if (direct.status === 404 || direct.status === 410) {
     throw new RecipeFetchError(
       'not_found',
@@ -1199,17 +1293,30 @@ export async function fetchRecipeFromUrlSmart(rawUrl: string): Promise<Extracted
     );
   }
 
-  // הדף נטען אבל לא נמצא בו מתכון מובנה: מנסים פורמטים ציבוריים של אותו אתר
-  // (הדפסה/AMP/RSS) לפני שמוותרים. לא מנסים זאת כשהאתר חסם.
+  // גיבוי נוסף כשלא נמצא מתכון בדרכים הרגילות: פורמטים ציבוריים של אותו
+  // אתר (הדפסה/AMP/RSS) ומסלולי העוקף — ארכיון, פרוקסי וקוראים חיצוניים.
+  // כולם עוברים את אותו ניקוי, ונבחר המועמד הטוב ביותר לפי ציון ביטחון.
+  const fallbackSettled = await Promise.allSettled([
+    tryDirectHtmlVariants(normalizedUrl),
+    tryWaybackMachine(normalizedUrl),
+    tryProxyAndCloudReaders(normalizedUrl),
+  ]);
+  const fallbackCandidates = fallbackSettled
+    .filter((r): r is PromiseFulfilledResult<ExtractedRecipePayload> => r.status === 'fulfilled')
+    .map((r) => r.value);
+  const fallbackBest = pickBestCandidate(fallbackCandidates);
+  if (fallbackBest) {
+    fallbackBest.sourceUrl = cleanSourceUrl(fallbackBest.sourceUrl) || cleanSourceUrl(normalizedUrl);
+    return fallbackBest;
+  }
+
+  if (direct.blocked) {
+    throw new RecipeFetchError(
+      'blocked',
+      'האתר חוסם גישה אוטומטית, וגם מסלולי הגיבוי לא הצליחו לחלץ ממנו מתכון. אפשר להעתיק את המתכון מהדף ולהדביק בלשונית "הדבק טקסט / בלוג", או לצלם את המתכון ולהעלות תמונה.'
+    );
+  }
   if (!direct.networkError) {
-    try {
-      const variant = await tryDirectHtmlVariants(normalizedUrl);
-      variant.sourceUrl = cleanSourceUrl(variant.sourceUrl) || cleanSourceUrl(normalizedUrl);
-      variant.sourceMethod = friendlySourceMethod(variant.sourceMethod);
-      return variant;
-    } catch {
-      // ממשיכים לשגיאה ברורה למטה
-    }
     throw new RecipeFetchError(
       'not_found',
       'לא נמצא מתכון בעמוד הזה. ודא שהקישור מוביל לדף מתכון, או הדבק את הטקסט בלשונית "הדבק טקסט / בלוג", או צלם את המתכון והעלה תמונה.'

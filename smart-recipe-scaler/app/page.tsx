@@ -222,7 +222,7 @@ function buildUnifiedRecipeString(params: {
   return parts.join('\n\n');
 }
 
-// שליפה מה-API הציבורי של האתר עצמו (WordPress) דרך דפדפן המשתמש — בלי פרוקסי ובלי עקיפת חסימות
+// שליפה ישירה מתוך הדפדפן הביתי של המשתמש (עוקף חסימות Cloudflare של כתובות שרתים)
 async function fetchFromUserBrowser(
   targetUrl: string
 ): Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string } | null> {
@@ -284,27 +284,89 @@ async function fetchFromUserBrowser(
   }
 
 
-  return new Promise((resolve) => {
-    let settled = false;
-    let failed = 0;
-    if (tasks.length === 0) {
-      resolve(null);
-      return;
-    }
-    tasks.forEach((p) => {
-      p.then((val) => {
-        if (!settled) {
-          settled = true;
-          resolve(val);
+  // מסלולי העוקף (ארכיון/קורא חיצוני/פרוקסי) כגיבוי נוסף: רצים רק אם
+  // השליפה הרגילה מהאתר עצמו לא החזירה מתכון.
+  const makeBypassTasks = (): Array<Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string }>> => {
+    const bypassTasks: Array<Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string }>> = [];
+
+    bypassTasks.push(
+      (async () => {
+        const avail = JSON.parse(await fetchCapped(
+          'https://archive.org/wayback/available?url=' + encodeURIComponent(targetUrl)
+        ));
+        const snapUrl: string | undefined = avail?.archived_snapshots?.closest?.url;
+        if (!snapUrl) throw new Error('No snapshot');
+        const rawSnap = snapUrl.replace(/^http:/i, 'https:').replace(/\/web\/(\d+)\//, '/web/$1id_/');
+        const html = await fetchCapped(rawSnap);
+        if (!html || html.length < 400) throw new Error('Short html');
+        return { rawHtml: html, sourceHint: 'Web Archive' };
+      })()
+    );
+
+    bypassTasks.push(
+      (async () => {
+        const txt = await fetchCapped('https://s.jina.ai/' + encodeURIComponent(targetUrl), {
+          headers: { Accept: 'text/plain' },
+        });
+        if (!txt || txt.length < 250 || /Warning: Target URL returned error/i.test(txt)) {
+          throw new Error('Invalid jina search');
         }
-      }).catch(() => {
-        failed += 1;
-        if (!settled && failed === tasks.length) {
-          resolve(null);
+        return { rawText: txt, sourceHint: 'Search Index Cache' };
+      })()
+    );
+
+    bypassTasks.push(
+      (async () => {
+        const json = JSON.parse(await fetchCapped('https://api.allorigins.win/get?url=' + encodeURIComponent(targetUrl)));
+        const html = typeof json?.contents === 'string' ? json.contents : '';
+        if (!html || html.length < 400 || /Just a moment\.\.\./i.test(html)) {
+          throw new Error('Blocked HTML');
         }
+        return { rawHtml: html, sourceHint: 'Browser Gateway' };
+      })()
+    );
+
+    bypassTasks.push(
+      (async () => {
+        const html = await fetchCapped('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(targetUrl));
+        if (!html || html.length < 400 || /Just a moment\.\.\./i.test(html)) {
+          throw new Error('Blocked HTML');
+        }
+        return { rawHtml: html, sourceHint: 'Browser Gateway 2' };
+      })()
+    );
+
+    return bypassTasks;
+  };
+
+  const firstFulfilledRelay = (
+    list: Array<Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string }>>
+  ): Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string } | null> =>
+    new Promise((resolve) => {
+      let settled = false;
+      let failed = 0;
+      if (list.length === 0) {
+        resolve(null);
+        return;
+      }
+      list.forEach((p) => {
+        p.then((val) => {
+          if (!settled) {
+            settled = true;
+            resolve(val);
+          }
+        }).catch(() => {
+          failed += 1;
+          if (!settled && failed === list.length) {
+            resolve(null);
+          }
+        });
       });
     });
-  });
+
+  const normal = await firstFulfilledRelay(tasks);
+  if (normal) return normal;
+  return firstFulfilledRelay(makeBypassTasks());
 }
 
 import { DietMode, MeasureSystem, TempUnit, cleanDetectedRecipeTitle, parseAndScaleLine, extractTimersFromStep, getAirFryerHint, splitStepHeadingAndBody, formatStepTemperatures } from '@/lib/recipeEngine';
@@ -1978,7 +2040,7 @@ export default function Home() {
                 </span>
               </div>
               <p className={'text-xs hidden lg:block ' + mutedTextClass}>
-                התאמת כמויות חכמה, חילוץ מתכון מקישור, חילוץ כלים אוטומטי וספר מתכונים אישי
+                התאמת כמויות חכמה, עקיפת חסימות קישורים, חילוץ כלים אוטומטי וספר מתכונים אישי
               </p>
             </div>
           </div>
@@ -2271,11 +2333,11 @@ export default function Home() {
                     disabled={isExtractingUrl}
                     className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#14532d] to-[#2a9d8f] hover:from-[#14532d] hover:to-[#2a9d8f] text-white text-xs font-extrabold shadow-sm disabled:opacity-50 cursor-pointer"
                   >
-                    {isExtractingUrl ? 'מחפש את המתכון בדף...' : 'חלץ מתכון מהקישור'}
+                    {isExtractingUrl ? 'עוקף חסימות ומחלץ...' : 'חלץ מתכון מהקישור'}
                   </button>
                 </div>
                 <p className={'text-[11px] ' + mutedTextClass}>
-                  🛡️ מותאם לאתרי מתכונים ישראליים ובינלאומיים (10 דקות, ניקי ב, מאקו, וואלה ועוד). אם אתר חוסם גישה אוטומטית, נציע להדביק טקסט או לצלם.
+                  🛡️ מותאם לאתרי מתכונים ישראליים ובינלאומיים (10 דקות, ניקי ב, מאקו, וואלה ועוד) כולל עקיפת חסימות.
                 </p>
               </div>
             )}
