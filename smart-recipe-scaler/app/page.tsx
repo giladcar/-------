@@ -142,15 +142,23 @@ function toFractionGlyphs(text: string): string {
 // רינדור טקסט עם גליפי שברים מוגדלים מעט, שלא ייראו כמו %
 function renderWithFractions(text: string): React.ReactNode {
   const glyphText = toFractionGlyphs(text);
-  const parts = glyphText.split(/([½¼¾⅓⅔⅛⅜⅝⅞])/g);
-  if (parts.length === 1) return glyphText;
-  return parts.map((p, i) =>
-    /^[½¼¾⅓⅔⅛⅜⅝⅞]$/.test(p) ? (
-      <span key={i} className="text-[1.18em] leading-none font-extrabold align-[-0.08em]">{p}</span>
+  // הערכת גרמים נשארת יחידה אחת: (~560 גרם, הערכה) לא מתהפכת ולא נשברת
+  const segments = glyphText.split(/(\(\s*~\s*[\d,]+(?:\.\d+)?\s*גרם(?:\s*,\s*הערכה)?\s*\))/g);
+  return segments.map((segment, si) => {
+    const parts = segment.split(/([½¼¾⅓⅔⅛⅜⅝⅞])/g);
+    const rendered = parts.map((part, i) =>
+      /^[½¼¾⅓⅔⅛⅜⅝⅞]$/.test(part) ? (
+        <span key={i} className="fraction-glyph">{part}</span>
+      ) : (
+        <React.Fragment key={i}>{part}</React.Fragment>
+      )
+    );
+    return /^\(\s*~/.test(segment) ? (
+      <span key={si} dir="rtl" className="gram-estimate">{rendered}</span>
     ) : (
-      <React.Fragment key={i}>{p}</React.Fragment>
-    )
-  );
+      <React.Fragment key={si}>{rendered}</React.Fragment>
+    );
+  });
 }
 
 function isEnglishDominant(text: string): boolean {
@@ -222,9 +230,10 @@ function buildUnifiedRecipeString(params: {
   return parts.join('\n\n');
 }
 
-// שליפה ישירה מתוך הדפדפן הביתי של המשתמש (עוקף חסימות Cloudflare של כתובות שרתים)
+// שליפה ישירה מתוך הדפדפן הביתי של המשתמש (דרך נוספת למצוא את המתכון)
 async function fetchFromUserBrowser(
-  targetUrl: string
+  targetUrl: string,
+  excludeHints: Set<string> = new Set()
 ): Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string } | null> {
   let parsed: URL;
   try {
@@ -247,6 +256,10 @@ async function fetchFromUserBrowser(
     if (text.length > 1_200_000) throw new Error('relay too large');
     return text;
   };
+  const looksLikeRecipeContent = (text: string): boolean =>
+    text.length >= 250 &&
+    !/Just a moment\.\.\.|Warning: Target URL returned error|enable javascript and cookies/i.test(text) &&
+    /(מצרכים|מרכיבים|רכיבים|אופן ההכנה|איך מכינים|ingredients|recipeIngredient|wprm-recipe|tasty-recipes)/i.test(text);
 
   const origin = parsed.origin;
   const segments = parsed.pathname.split('/').filter(Boolean);
@@ -264,33 +277,47 @@ async function fetchFromUserBrowser(
       origin + '/wp-json/wp/v2/posts?slug=' + encodeURIComponent(decodedSlug),
       origin + '/wp-json/wp/v2/posts?slug=' + rawSlug.toLowerCase(),
       origin + '/wp-json/wp/v2/posts?search=' + encodeURIComponent(searchWords) + '&per_page=3',
+      origin + '/wp-json/wp/v2/pages?search=' + encodeURIComponent(searchWords) + '&per_page=3',
     ];
 
-    for (const ep of wpEndpoints) {
+    wpEndpoints.forEach((ep, epIdx) => {
+      const hint = 'Direct Browser WP-API ' + (epIdx + 1);
+      if (excludeHints.has(hint)) return;
       tasks.push(
         (async () => {
           const data = JSON.parse(await fetchCapped(ep, { headers: { Accept: 'application/json' } }));
           if (!Array.isArray(data) || data.length === 0) throw new Error('WP empty');
-          const first = data.find((p) => p?.content?.rendered && p.content.rendered.length > 100);
-          if (!first) throw new Error('No content');
+          const first = data.find((post) => {
+            if (!post?.content?.rendered || post.content.rendered.length <= 100) return false;
+            // אימות זהות: לא מקבלים מתכון אחר מתוצאת חיפוש
+            let identity = typeof post?.slug === 'string' ? post.slug : '';
+            try {
+              const segs = new URL(String(post?.link || '')).pathname.split('/').filter(Boolean);
+              identity = decodeURIComponent(segs[segs.length - 1] || '') || identity;
+            } catch { /* נשארים עם slug */ }
+            return !identity || identity === decodedSlug || identity === rawSlug.toLowerCase();
+          });
+          if (!first) throw new Error('No matching content');
           const titleHtml = first?.title?.rendered ? '<h1>' + first.title.rendered + '</h1>\n' : '';
           return {
             rawHtml: titleHtml + first.content.rendered,
-            sourceHint: 'Direct Browser WP-API',
+            sourceHint: hint,
           };
         })()
       );
-    }
+    });
   }
 
 
-  // מסלולי העוקף (ארכיון/קורא חיצוני/פרוקסי) כגיבוי נוסף: רצים רק אם
-  // השליפה הרגילה מהאתר עצמו לא החזירה מתכון.
+  // כל המסלולים רצים במקביל מההתחלה, כמו לפני סבב 11: הראשון שמחזיר
+  // תוכן תקין מנצח, בלי לחכות שמסלול איטי ייכשל קודם.
   const makeBypassTasks = (): Array<Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string }>> => {
     const bypassTasks: Array<Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string }>> = [];
+    const addTask = (hint: string, run: () => Promise<{ rawHtml?: string; rawText?: string; sourceHint?: string }>) => {
+      if (!excludeHints.has(hint)) bypassTasks.push(run());
+    };
 
-    bypassTasks.push(
-      (async () => {
+    addTask('Web Archive', async () => {
         const avail = JSON.parse(await fetchCapped(
           'https://archive.org/wayback/available?url=' + encodeURIComponent(targetUrl)
         ));
@@ -300,41 +327,75 @@ async function fetchFromUserBrowser(
         const html = await fetchCapped(rawSnap);
         if (!html || html.length < 400) throw new Error('Short html');
         return { rawHtml: html, sourceHint: 'Web Archive' };
-      })()
-    );
+    });
 
-    bypassTasks.push(
-      (async () => {
+    addTask('Search Index Cache', async () => {
         const txt = await fetchCapped('https://s.jina.ai/' + encodeURIComponent(targetUrl), {
           headers: { Accept: 'text/plain' },
         });
-        if (!txt || txt.length < 250 || /Warning: Target URL returned error/i.test(txt)) {
+        if (!looksLikeRecipeContent(txt)) {
           throw new Error('Invalid jina search');
         }
         return { rawText: txt, sourceHint: 'Search Index Cache' };
-      })()
-    );
+    });
 
-    bypassTasks.push(
-      (async () => {
+    addTask('Browser Gateway', async () => {
         const json = JSON.parse(await fetchCapped('https://api.allorigins.win/get?url=' + encodeURIComponent(targetUrl)));
         const html = typeof json?.contents === 'string' ? json.contents : '';
-        if (!html || html.length < 400 || /Just a moment\.\.\./i.test(html)) {
+        if (!looksLikeRecipeContent(html)) {
           throw new Error('Blocked HTML');
         }
         return { rawHtml: html, sourceHint: 'Browser Gateway' };
-      })()
-    );
+    });
 
-    bypassTasks.push(
-      (async () => {
+    addTask('Browser Gateway 2', async () => {
         const html = await fetchCapped('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(targetUrl));
-        if (!html || html.length < 400 || /Just a moment\.\.\./i.test(html)) {
+        if (!looksLikeRecipeContent(html)) {
           throw new Error('Blocked HTML');
         }
         return { rawHtml: html, sourceHint: 'Browser Gateway 2' };
-      })()
-    );
+    });
+
+    addTask('Browser oEmbed', async () => {
+      const data = JSON.parse(await fetchCapped(
+        origin + '/wp-json/oembed/1.0/embed?url=' + encodeURIComponent(targetUrl),
+        { headers: { Accept: 'application/json' } }
+      ));
+      const html = typeof data?.html === 'string' ? data.html : '';
+      if (!looksLikeRecipeContent(html)) throw new Error('No recipe in oEmbed');
+      return { rawHtml: html, sourceHint: 'Browser oEmbed' };
+    });
+
+    const cleanBase = targetUrl.replace(/\/$/, '');
+    const variantUrls = [cleanBase + '/amp/', cleanBase + '?amp=1', cleanBase + '?print=1', cleanBase + '/feed/'];
+    variantUrls.forEach((variant, vi) => {
+      addTask('Browser Reader Variant ' + (vi + 1), async () => {
+        const txt = await fetchCapped('https://r.jina.ai/' + variant, { headers: { Accept: 'text/plain' } });
+        if (!looksLikeRecipeContent(txt)) throw new Error('Invalid variant reader text');
+        return { rawText: txt, sourceHint: 'Browser Reader Variant ' + (vi + 1) };
+      });
+      addTask('Browser Gateway Variant ' + (vi + 1), async () => {
+        const html = await fetchCapped('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(variant));
+        if (!looksLikeRecipeContent(html)) throw new Error('Invalid variant html');
+        return { rawHtml: html, sourceHint: 'Browser Gateway Variant ' + (vi + 1) };
+      });
+    });
+
+    addTask('Browser Gateway Raw', async () => {
+      const html = await fetchCapped('https://api.allorigins.win/raw?url=' + encodeURIComponent(targetUrl));
+      if (!looksLikeRecipeContent(html)) throw new Error('Invalid raw html');
+      return { rawHtml: html, sourceHint: 'Browser Gateway Raw' };
+    });
+
+    addTask('Browser Reader', async () => {
+      const txt = await fetchCapped('https://r.jina.ai/' + targetUrl, {
+        headers: { Accept: 'text/plain' },
+      });
+      if (!looksLikeRecipeContent(txt)) {
+        throw new Error('Invalid reader text');
+      }
+      return { rawText: txt, sourceHint: 'Browser Reader' };
+    });
 
     return bypassTasks;
   };
@@ -364,9 +425,7 @@ async function fetchFromUserBrowser(
       });
     });
 
-  const normal = await firstFulfilledRelay(tasks);
-  if (normal) return normal;
-  return firstFulfilledRelay(makeBypassTasks());
+  return firstFulfilledRelay([...tasks, ...makeBypassTasks()]);
 }
 
 import { DietMode, MeasureSystem, TempUnit, cleanDetectedRecipeTitle, parseAndScaleLine, extractTimersFromStep, getAirFryerHint, splitStepHeadingAndBody, formatStepTemperatures } from '@/lib/recipeEngine';
@@ -1070,23 +1129,32 @@ export default function Home() {
     })();
 
     const clientRelayPromise = (async () => {
-      const relay = await fetchFromUserBrowser(cleanUrl);
-      if (!relay || (!relay.rawHtml && !relay.rawText)) {
-        throw new Error('Client relay failed');
+      // עד 3 מסלולים שונים מהדפדפן: אם תוכן ממסלול אחד לא נמצא בו מתכון,
+      // מנסים מיד את המסלול הבא במקום לוותר.
+      const triedHints = new Set<string>();
+      let lastError: Error & { kind?: string } = new Error('Client relay failed');
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const relay = await fetchFromUserBrowser(cleanUrl, triedHints);
+        if (!relay || (!relay.rawHtml && !relay.rawText)) break;
+        if (relay.sourceHint) triedHints.add(relay.sourceHint);
+        const res = await fetch('/api/extract-recipe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: cleanUrl,
+            rawHtml: relay.rawHtml,
+            rawText: relay.rawText,
+            sourceHint: relay.sourceHint,
+          }),
+        });
+        const data = await res.json();
+        if (res.ok) return data;
+        const e = new Error(data?.error || 'Client relay parse failed') as Error & { kind?: string };
+        e.kind = typeof data?.kind === 'string' ? data.kind : undefined;
+        lastError = e;
+        if (e.kind !== 'relay_parse') break;
       }
-      const res = await fetch('/api/extract-recipe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: cleanUrl,
-          rawHtml: relay.rawHtml,
-          rawText: relay.rawText,
-          sourceHint: relay.sourceHint,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) { const e = new Error(data?.error || 'Client relay parse failed') as Error & { kind?: string }; e.kind = typeof data?.kind === 'string' ? data.kind : undefined; throw e; }
-      return data;
+      throw lastError;
     })();
 
     try {
@@ -1123,7 +1191,9 @@ export default function Home() {
       const equipArr = Array.isArray(data.equipment) ? (data.equipment as string[]) : [];
       const methodStr = typeof data.sourceMethod === 'string' ? data.sourceMethod : '';
 
-      const yieldMatch = String(data.yieldText || '').match(/(\d+(?:[.,]\d+)?)/);
+      const yieldMatch = /^תבנית(?:\s|$)/.test(String(data.yieldText || '').trim())
+        ? null
+        : String(data.yieldText || '').match(/(\d+(?:[.,]\d+)?)/);
       const detectedServings = yieldMatch ? Number(yieldMatch[1].replace(',', '.')) : undefined;
       const extraNotes: string[] = [];
       if (typeof data.totalTimeText === 'string' && data.totalTimeText) extraNotes.push('זמן כולל: ' + data.totalTimeText);
@@ -1336,7 +1406,8 @@ export default function Home() {
     return true;
   });
   const detectedYieldText = useMemo(() => {
-    const rawYield = liveParsed.yieldText || extractRecipeYield(unifiedRecipeText);
+    const rawYield0 = liveParsed.yieldText || extractRecipeYield(unifiedRecipeText);
+    const rawYield = /^תבנית(?:\s|$)/.test(rawYield0.trim()) ? '' : rawYield0;
     if (!rawYield) return '';
     if (Math.abs(scaleFactor - 1) < 0.001) return rawYield;
     return rawYield.replace(/\d+(?:\.\d+)?/g, (numStr) => {
@@ -1650,6 +1721,19 @@ export default function Home() {
 
   // מצב חלונית קופצת לשמירת מתכון בספר המתכונים
   const [isSaveBookModalOpen, setIsSaveBookModalOpen] = useState<boolean>(false);
+
+  // אישור תמיד מעל מגירות וחלוניות; Escape סוגר קודם את האישור בלבד
+  useEffect(() => {
+    if (!confirmDialog) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        setConfirmDialog(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [confirmDialog]);
 
   // פאנל המרות ועוד / שמירה: נעילת גלילת רקע שמשתחררת תמיד + סגירה ב-Escape.
   // בלי זה גלילת מגע בתוך הפאנל גוררת את הדף מאחור והפאנל נראה תקוע בטלפון.
@@ -2040,7 +2124,7 @@ export default function Home() {
                 </span>
               </div>
               <p className={'text-xs hidden lg:block ' + mutedTextClass}>
-                התאמת כמויות חכמה, עקיפת חסימות קישורים, חילוץ כלים אוטומטי וספר מתכונים אישי
+                התאמת כמויות חכמה, מחפש את המתכון בקישור, חילוץ כלים אוטומטי וספר מתכונים אישי
               </p>
             </div>
           </div>
@@ -2101,9 +2185,9 @@ export default function Home() {
         {/* פאנל ספר מתכונים או סנכרון שנפתח מתוך הסרגל העליון */}
         {/* מסך פתיחה — תמונה 1: מה תרצה לעשות? */}
         {appScreen === 'home' && (
-          <section dir="rtl" className={PAPER_FRAME + ' polish-paper my-3 sm:my-6 px-4 py-10 sm:px-12 sm:py-20 text-center rounded-[1.75rem]'}>
+          <section dir="rtl" className={PAPER_FRAME + ' polish-paper my-2 sm:my-6 px-4 py-6 sm:px-12 sm:py-14 text-center rounded-[1.75rem]'}>
             <PaperCorners />
-            <div className="relative max-w-xl mx-auto space-y-7 sm:space-y-10">
+            <div className="relative max-w-xl mx-auto space-y-5 sm:space-y-8">
               <div className="space-y-3">
               <h2 className="relative z-10 text-[clamp(1.75rem,8.5vw,3rem)] font-black tracking-tight text-[#14532d] px-7 sm:px-0 break-words">מה תרצה לעשות?</h2>
               <div aria-hidden="true" className="polish-dots mx-auto w-40" />
@@ -2112,7 +2196,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => setAppScreen('vault')}
-                  className="polish-choice w-full p-6 sm:p-9 rounded-[1.75rem] border-2 border-[#14532d] bg-[#fdfaf1] hover:bg-[#f7f0dd] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-2.5 sm:gap-3 cursor-pointer text-[#14532d]"
+                  className="polish-choice w-full p-4 sm:p-8 rounded-[1.75rem] border-2 border-[#14532d] bg-[#fdfaf1] hover:bg-[#f7f0dd] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-2.5 sm:gap-3 cursor-pointer text-[#14532d]"
                 >
                   <LineIcon kind="book" className="w-11 h-11 sm:w-14 sm:h-14" />
                   <span className="text-xl sm:text-2xl font-black">ספר המתכונים</span>
@@ -2126,7 +2210,7 @@ export default function Home() {
                       : countRecipesInBook(savedRecipes) + ' מתכונים בספר'}
                     {bookCountReady && savedRecipes.length > countRecipesInBook(savedRecipes) && (
                       <span className="block mt-1 text-[11px] font-semibold text-[#14532d]/60">
-                        {'בניהול: ' + savedRecipes.length + ' עותקים, כולל כפילויות'}
+                        {'בעריכת מתכונים יש ' + savedRecipes.length + ' עותקים. בספר כל מתכון מוצג פעם אחת, ושום עותק לא נמחק.'}
                       </span>
                     )}
                   </span>
@@ -2134,7 +2218,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => setAppScreen('new')}
-                  className="polish-choice w-full p-6 sm:p-9 rounded-[1.75rem] border-2 border-[#14532d] bg-[#fdfaf1] hover:bg-[#f7f0dd] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-2.5 sm:gap-3 cursor-pointer text-[#14532d]"
+                  className="polish-choice w-full p-4 sm:p-8 rounded-[1.75rem] border-2 border-[#14532d] bg-[#fdfaf1] hover:bg-[#f7f0dd] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-2.5 sm:gap-3 cursor-pointer text-[#14532d]"
                 >
                   <LineIcon kind="plus" className="w-11 h-11 sm:w-14 sm:h-14" />
                   <span className="text-xl sm:text-2xl font-black">הזנת מתכון חדש</span>
@@ -2147,9 +2231,9 @@ export default function Home() {
 
         {/* מסך הזנת מתכון חדש — תמונה 2 */}
         {appScreen === 'new' && (
-          <section dir="rtl" className={PAPER_FRAME + ' polish-paper my-3 sm:my-6 px-4 pt-14 pb-10 sm:px-12 sm:py-20 text-center rounded-[1.75rem]'}>
+          <section dir="rtl" className={PAPER_FRAME + ' polish-paper my-2 sm:my-6 px-4 pt-10 pb-6 sm:px-12 sm:py-14 text-center rounded-[1.75rem]'}>
             <PaperCorners />
-            <div className="relative max-w-xl mx-auto space-y-7 sm:space-y-10">
+            <div className="relative max-w-xl mx-auto space-y-5 sm:space-y-8">
               <div className="relative">
                 <button
                   type="button"
@@ -2159,13 +2243,13 @@ export default function Home() {
                 >
                   ›
                 </button>
-                <h2 className="relative z-10 text-[clamp(1.4rem,6.8vw,2.25rem)] font-black tracking-tight text-[#14532d] px-12 break-words">הזנת מתכון חדש</h2>
+                <h2 className="relative z-10 w-full text-center text-[clamp(1.4rem,6.8vw,2.25rem)] font-black tracking-tight text-[#14532d] px-12 break-words">הזנת מתכון חדש</h2>
               </div>
               <div className="space-y-4 sm:space-y-6">
                 <button
                   type="button"
                   onClick={() => { setAppScreen('cook'); openSmartExtractor('text', true); }}
-                  className="polish-choice w-full p-6 sm:p-8 rounded-[1.75rem] border-2 border-[#14532d] bg-[#f6e8ec] hover:bg-[#f2dde4] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-2.5 sm:gap-3 cursor-pointer text-[#14532d]"
+                  className="polish-choice w-full p-4 sm:p-7 rounded-[1.75rem] border-2 border-[#14532d] bg-[#f6e8ec] hover:bg-[#f2dde4] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-2.5 sm:gap-3 cursor-pointer text-[#14532d]"
                 >
                   <LineIcon kind="doc" className="w-11 h-11 sm:w-14 sm:h-14" />
                   <span className="text-xl sm:text-2xl font-black">הקלדת טקסט</span>
@@ -2174,7 +2258,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => { setAppScreen('cook'); openSmartExtractor('image', true); }}
-                  className="polish-choice w-full p-6 sm:p-8 rounded-[1.75rem] border-2 border-[#14532d] bg-[#f6e8ec] hover:bg-[#f2dde4] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-2.5 sm:gap-3 cursor-pointer text-[#14532d]"
+                  className="polish-choice w-full p-4 sm:p-7 rounded-[1.75rem] border-2 border-[#14532d] bg-[#f6e8ec] hover:bg-[#f2dde4] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-2.5 sm:gap-3 cursor-pointer text-[#14532d]"
                 >
                   <LineIcon kind="camera" className="w-11 h-11 sm:w-14 sm:h-14" />
                   <span className="text-xl sm:text-2xl font-black">צילום מתכון</span>
@@ -2183,7 +2267,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => { setAppScreen('cook'); openSmartExtractor('url', true); }}
-                  className="polish-choice w-full p-6 sm:p-8 rounded-[1.75rem] border-2 border-[#14532d] bg-[#f6e8ec] hover:bg-[#f2dde4] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-2.5 sm:gap-3 cursor-pointer text-[#14532d]"
+                  className="polish-choice w-full p-4 sm:p-7 rounded-[1.75rem] border-2 border-[#14532d] bg-[#f6e8ec] hover:bg-[#f2dde4] transition-all hover:-translate-y-0.5 flex flex-col items-center justify-center gap-2.5 sm:gap-3 cursor-pointer text-[#14532d]"
                 >
                   <LineIcon kind="link" className="w-11 h-11 sm:w-14 sm:h-14" />
                   <span className="text-xl sm:text-2xl font-black">הזנת כתובת אתר</span>
@@ -2266,7 +2350,7 @@ export default function Home() {
                   type="button"
                   onClick={() => toggleExtractor('url')}
                   className={
-                    'px-1.5 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold leading-tight transition-all border cursor-pointer ' +
+                    'min-h-11 px-1 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold leading-snug whitespace-normal break-words transition-all border cursor-pointer ' +
                     (activeExtractor === 'url'
                       ? 'bg-gradient-to-r from-[#14532d] to-[#2a9d8f] text-white border-orange-500 shadow-sm'
                       : darkMode
@@ -2281,7 +2365,7 @@ export default function Home() {
                   type="button"
                   onClick={() => toggleExtractor('image')}
                   className={
-                    'px-1.5 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold leading-tight transition-all border cursor-pointer ' +
+                    'min-h-11 px-1 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold leading-snug whitespace-normal break-words transition-all border cursor-pointer ' +
                     (activeExtractor === 'image'
                       ? 'bg-gradient-to-r from-[#14532d] to-[#2a9d8f] text-white border-orange-500 shadow-sm'
                       : darkMode
@@ -2296,7 +2380,7 @@ export default function Home() {
                   type="button"
                   onClick={() => toggleExtractor('text')}
                   className={
-                    'px-1.5 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold leading-tight transition-all border cursor-pointer ' +
+                    'min-h-11 px-1 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold leading-snug whitespace-normal break-words transition-all border cursor-pointer ' +
                     (activeExtractor === 'text'
                       ? 'bg-gradient-to-r from-[#14532d] to-[#2a9d8f] text-white border-orange-500 shadow-sm'
                       : darkMode
@@ -2304,7 +2388,7 @@ export default function Home() {
                       : 'bg-stone-50 border-stone-300 hover:bg-orange-50 hover:border-orange-300 text-stone-800')
                   }
                 >
-                  📝 הדבק טקסט / בלוג
+                  📝 הדבק טקסט מבלוג
                 </button>
               </div>
 
@@ -2312,7 +2396,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={handleClearCanvasWithConfirm}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-500/10 border border-red-500/25 transition-colors cursor-pointer"
+                  className="min-h-11 px-3 py-1.5 rounded-xl text-xs font-extrabold text-red-700 dark:text-rose-200 bg-red-500/10 hover:bg-red-500/20 border border-red-500/50 transition-colors cursor-pointer"
                 >
                   🗑️ נקה הכל
                 </button>
@@ -2333,11 +2417,11 @@ export default function Home() {
                     disabled={isExtractingUrl}
                     className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#14532d] to-[#2a9d8f] hover:from-[#14532d] hover:to-[#2a9d8f] text-white text-xs font-extrabold shadow-sm disabled:opacity-50 cursor-pointer"
                   >
-                    {isExtractingUrl ? 'עוקף חסימות ומחלץ...' : 'חלץ מתכון מהקישור'}
+                    {isExtractingUrl ? 'מחפש ומחלץ את המתכון...' : 'חלץ מתכון מהקישור'}
                   </button>
                 </div>
                 <p className={'text-[11px] ' + mutedTextClass}>
-                  🛡️ מותאם לאתרי מתכונים ישראליים ובינלאומיים (10 דקות, ניקי ב, מאקו, וואלה ועוד) כולל עקיפת חסימות.
+                  🛡️ מותאם לאתרי מתכונים ישראליים ובינלאומיים (10 דקות, ניקי ב, מאקו, וואלה ועוד) כולל דרכים נוספות למצוא את המתכון.
                 </p>
               </div>
             )}
@@ -2360,7 +2444,7 @@ export default function Home() {
                   dir="auto"
                   value={rawPasteText}
                   onChange={(e) => setRawPasteText(e.target.value)}
-                  placeholder="הדבק כאן פוסט, הודעת וואטסאפ או טקסט מבלוג..."
+                  placeholder="הדבק פוסט או טקסט מבלוג..."
                   className={'w-full p-3 rounded-xl border text-xs ' + inputClass}
                 />
                 <div className="flex justify-end">
@@ -2481,7 +2565,7 @@ export default function Home() {
               type="button"
               onClick={() => setMobilePane('both')}
               className={
-                'py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ' +
+                'min-h-11 px-1 py-2 rounded-xl text-xs font-extrabold leading-snug whitespace-normal break-words transition-all cursor-pointer ' +
                 (mobilePane === 'both'
                   ? 'bg-orange-500 text-white shadow-sm'
                   : darkMode
@@ -2495,7 +2579,7 @@ export default function Home() {
               type="button"
               onClick={() => setMobilePane('editor')}
               className={
-                'py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ' +
+                'min-h-11 px-1 py-2 rounded-xl text-xs font-extrabold leading-snug whitespace-normal break-words transition-all cursor-pointer ' +
                 (mobilePane === 'editor'
                   ? 'bg-orange-500 text-white shadow-sm'
                   : darkMode
@@ -2509,7 +2593,7 @@ export default function Home() {
               type="button"
               onClick={() => setMobilePane('result')}
               className={
-                'py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ' +
+                'min-h-11 px-1 py-2 rounded-xl text-xs font-extrabold leading-snug whitespace-normal break-words transition-all cursor-pointer ' +
                 (mobilePane === 'result'
                   ? 'bg-orange-500 text-white shadow-sm'
                   : darkMode
@@ -2517,7 +2601,7 @@ export default function Home() {
                   : 'text-stone-700 hover:bg-stone-100')
               }
             >
-              🍽️ מתכון ({parsedIngredients.filter((i) => !i.isGroupHeading).length})
+              <span className="inline-flex items-center gap-1.5"><span className="text-lg leading-none shrink-0">🍽️</span><span>מתכון ({parsedIngredients.filter((i) => !i.isGroupHeading).length})</span></span>
             </button>
           </div>
         )}
@@ -2580,16 +2664,16 @@ export default function Home() {
                 </div>
 
                 <div className={'relative border-2 px-4 py-4 sm:px-6 text-center ' + (darkMode ? 'border-[#2a9d8f]/70 shadow-[inset_0_0_0_4px_#12291f,inset_0_0_0_5.5px_rgba(232,162,180,0.55)]' : 'border-[#14532d] shadow-[inset_0_0_0_4px_#fdfaf1,inset_0_0_0_5.5px_#e8a2b4]')}>
-                  <LeafMark className="absolute -top-3 right-3 w-9 opacity-90" />
-                  <label className={'text-lg sm:text-xl font-black block mb-2.5 ' + (darkMode ? 'text-emerald-100' : 'text-[#14532d]')}>שם המתכון</label>
+                  <LeafMark className="absolute top-1 right-2 w-7 opacity-55 pointer-events-none" />
+                  <label className={'text-lg sm:text-xl font-black block mb-2 px-10 ' + (darkMode ? 'text-emerald-100' : 'text-[#14532d]')}>שם המתכון</label>
                   <textarea
-                    rows={2}
+                    rows={Math.min(6, Math.max(2, Math.ceil((recipeName.length || 1) / 22)))}
                     dir="auto"
                     value={recipeName}
                     title={recipeName}
                     onChange={(e) => setRecipeName(e.target.value.replace(/\n/g, ' '))}
                     placeholder="הקלד את שם המתכון..."
-                    className={'w-full px-3.5 py-3 rounded-xl border-2 text-center text-[clamp(0.875rem,4vw,1rem)] leading-snug font-bold resize-none break-words overflow-y-auto ' + (darkMode ? 'bg-slate-800/85 border-[#2a9d8f]/60 text-slate-100 placeholder-slate-400 focus:outline-none focus:border-[#e8a2b4]' : 'bg-[#fdfaf1] border-[#14532d]/70 text-[#173d2a] placeholder-[#14532d]/40 focus:outline-none focus:border-[#2a9d8f]')}
+                    className={'w-full px-3.5 py-3 rounded-xl border-2 text-center text-[clamp(0.875rem,4vw,1rem)] recipe-name-field font-bold resize-none break-words ' + (darkMode ? 'bg-slate-800/85 border-[#2a9d8f]/60 text-slate-100 placeholder-slate-400 focus:outline-none focus:border-[#e8a2b4]' : 'bg-[#fdfaf1] border-[#14532d]/70 text-[#173d2a] placeholder-[#14532d]/40 focus:outline-none focus:border-[#2a9d8f]')}
                   />
                 </div>
 
@@ -2640,17 +2724,17 @@ export default function Home() {
                 >
                   <span>🔍 זוהה אוטומטית:</span>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="px-2 py-0.5 rounded-md bg-orange-500/15 text-orange-700 font-extrabold">
+                    <span className="px-2 py-0.5 rounded-md bg-orange-500/20 text-orange-900 dark:text-orange-100 border border-orange-500/30 font-extrabold">
                       {countLabel(parsedIngredients.filter((i) => !i.isGroupHeading).length, 'מצרך אחד', 'מצרכים')}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-800 font-extrabold">
+                    <span className="px-2 py-0.5 rounded-md bg-amber-500/25 text-amber-950 dark:text-amber-100 border border-amber-500/30 font-extrabold">
                       {countLabel(equipmentList.length, 'כלי אחד', 'כלים')}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 font-extrabold">
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-950 dark:text-emerald-100 border border-emerald-500/30 font-extrabold">
                       {countLabel(processedSteps.filter((s) => s.kind === 'step').length, 'שלב אחד', 'שלבים')}
                     </span>
                     {notesList.length > 0 && (
-                      <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-700 font-extrabold">
+                      <span className="px-2 py-0.5 rounded-md bg-sky-500/20 text-sky-950 dark:text-sky-100 border border-sky-500/30 font-extrabold">
                         {countLabel(notesList.length, 'הערה אחת', 'הערות')}
                       </span>
                     )}
@@ -2736,14 +2820,14 @@ export default function Home() {
                         ✨
                       </span>
                       <textarea
-                        rows={2}
+                        rows={Math.min(6, Math.max(2, Math.ceil((recipeName.length || 1) / 26)))}
                         dir="auto"
                         value={recipeName}
                         title={recipeName}
                         onChange={(e) => setRecipeName(e.target.value.replace(/\n/g, ' '))}
                         placeholder="הוסף שם למתכון..."
                         className={
-                          'flex-1 min-w-[130px] px-3.5 py-3 rounded-xl border-2 text-[clamp(0.95rem,4.5vw,1rem)] leading-snug font-black text-center resize-none break-words overflow-y-auto ' +
+                          'flex-1 basis-full sm:basis-auto min-w-0 w-full px-3.5 py-3 rounded-xl border-2 text-[clamp(0.95rem,4.5vw,1rem)] leading-snug recipe-name-field font-black text-center resize-none break-words ' +
                           (darkMode
                             ? 'bg-slate-800 border-[#2a9d8f]/70 text-emerald-50 shadow-[inset_0_0_0_3px_rgba(18,41,31,1),inset_0_0_0_4px_rgba(232,162,180,0.5)]'
                             : 'bg-[#fdfaf1] border-[#14532d] text-[#14532d] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4]')
@@ -2854,7 +2938,7 @@ export default function Home() {
                             <li
                               key={key}
                               className={
-                                'flex items-center justify-between gap-2 px-1 py-2.5 border-b transition-all ' +
+                                'flex items-center justify-between gap-2 px-1 py-2 border-b transition-all ' +
                                 (isChecked
                                   ? 'opacity-50 ' + (darkMode ? 'border-slate-700' : 'border-[#14532d]/25')
                                   : darkMode
@@ -3009,7 +3093,7 @@ export default function Home() {
                             <div
                               key={entry.id}
                               className={
-                                'px-1 py-3 border-b transition-all ' +
+                                'px-1 py-2.5 border-b transition-all ' +
                                 (isChecked
                                   ? 'opacity-50 ' + (darkMode ? 'border-slate-700' : 'border-[#14532d]/25')
                                   : darkMode
@@ -3265,13 +3349,16 @@ export default function Home() {
             onConfirm: () => persistGroceryRecipes(groceryRecipes.filter((r) => r.id !== id)),
           });
         }}
-        onClearAllRecipes={() => {
+        onClearAllRecipes={(onConfirmed) => {
           askConfirm({
             title: 'ניקוי כל רשימת הקניות',
             message: 'האם למחוק את כל המתכונים והמצרכים מרשימת הקניות?',
             confirmLabel: 'כן, נקה הכל',
             danger: true,
-            onConfirm: () => persistGroceryRecipes([]),
+            onConfirm: () => {
+              persistGroceryRecipes([]);
+              onConfirmed?.();
+            },
           });
         }}
       />
@@ -3280,13 +3367,13 @@ export default function Home() {
       {confirmDialog && (
         <div
           dir="rtl"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          role="dialog" aria-modal="true" aria-label={confirmDialog.title} className="layer-confirm fixed inset-0 flex items-center justify-center bg-black/70 p-3 sm:p-4"
           onClick={() => setConfirmDialog(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className={
-              'w-full max-w-md rounded-2xl border p-5 shadow-2xl space-y-4 ' +
+              'w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto modal-scroll rounded-2xl border-2 p-5 shadow-2xl space-y-4 ' +
               (darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-stone-200 text-stone-900')
             }
           >
@@ -3305,28 +3392,29 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-stretch gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setConfirmDialog(null)}
                 className={
-                  'px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer ' +
+                  'flex-1 min-h-12 px-4 py-3 rounded-xl text-sm font-extrabold border-2 cursor-pointer ' +
                   (darkMode
-                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
-                    : 'bg-stone-100 border-stone-300 text-stone-700 hover:bg-stone-200')
+                    ? 'bg-slate-800 border-slate-500 text-slate-100 hover:bg-slate-700'
+                    : 'bg-stone-100 border-stone-400 text-stone-800 hover:bg-stone-200')
                 }
               >
                 ביטול
               </button>
               <button
                 type="button"
+                autoFocus
                 onClick={() => {
                   const fn = confirmDialog.onConfirm;
                   setConfirmDialog(null);
                   fn();
                 }}
                 className={
-                  'px-4 py-2 rounded-xl text-xs font-extrabold text-white shadow-sm cursor-pointer ' +
+                  'flex-1 min-h-12 px-4 py-3 rounded-xl text-sm font-extrabold text-white shadow-sm cursor-pointer ' +
                   (confirmDialog.danger
                     ? 'bg-red-600 hover:bg-red-700'
                     : 'bg-gradient-to-r from-[#14532d] to-[#2a9d8f] hover:from-[#14532d] hover:to-[#2a9d8f]')
@@ -3356,7 +3444,7 @@ export default function Home() {
           dir="rtl"
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-xl px-4 py-3.5 rounded-2xl shadow-2xl border flex items-center justify-between gap-3 transition-all animate-bounce"
+          className="layer-toast fixed bottom-5 left-1/2 -translate-x-1/2 w-[92%] max-w-xl px-4 py-3.5 rounded-2xl shadow-2xl border flex items-center justify-between gap-3 transition-all animate-bounce"
           style={{
             animationIterationCount: 1,
             backgroundColor:
@@ -3409,21 +3497,21 @@ export default function Home() {
           <nav
             dir="rtl"
             aria-label="פעולות מתכון"
-            className="fixed bottom-0 inset-x-0 z-40 border-t-2 border-[#14532d]/70 bg-[#fdfaf1]/98 px-2.5 pt-2.5 bottom-bar-safe sm:px-4 sm:pt-3 shadow-[0_-10px_28px_-18px_rgba(20,83,45,0.55),inset_0_1px_0_rgba(232,162,180,0.8)]"
+            className="layer-bottom-bar fixed bottom-0 inset-x-0 border-t-2 border-[#14532d]/70 bg-[#fdfaf1]/98 px-2 pt-1.5 bottom-bar-safe sm:px-4 sm:pt-2.5 shadow-[0_-10px_28px_-18px_rgba(20,83,45,0.55),inset_0_1px_0_rgba(232,162,180,0.8)]"
           >
-            <div className="max-w-5xl mx-auto grid grid-cols-2 sm:flex items-stretch gap-2 sm:gap-3">
+            <div className="max-w-5xl mx-auto grid grid-cols-2 sm:flex items-stretch gap-1.5 sm:gap-3">
               <button
                 type="button"
                 disabled={!hasRecipeContent}
                 onClick={openSaveToBookModal}
-                className="flex-1 min-w-0 min-h-11 px-2 py-2.5 sm:px-3 sm:py-3 rounded-full bg-[#14532d] hover:bg-[#0e3d21] disabled:opacity-40 text-white font-extrabold text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight"
+                className="flex-1 min-w-0 min-h-11 px-1.5 py-1.5 sm:px-3 sm:py-2.5 rounded-full bg-[#14532d] hover:bg-[#0e3d21] disabled:opacity-40 text-white font-extrabold text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight"
               >
                 📚 שמירה בספר המתכונים
               </button>
               <button
                 type="button"
                 onClick={() => setIsGroceryOpen(true)}
-                className={"flex-1 min-w-0 min-h-11 px-2 py-2.5 sm:px-3 sm:py-3 rounded-full font-extrabold " + (darkMode ? "bg-[#8e3a56] hover:bg-[#a34463] text-[#ffe9f0] border border-[#e8a2b4]/60 " : "bg-[#f4a7b9] hover:bg-[#ef93aa] text-[#5b1f30] ") + " text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight"}
+                className={"flex-1 min-w-0 min-h-11 px-1.5 py-1.5 sm:px-3 sm:py-2.5 rounded-full font-extrabold " + (darkMode ? "bg-[#8e3a56] hover:bg-[#a34463] text-[#ffe9f0] border border-[#e8a2b4]/60 " : "bg-[#f4a7b9] hover:bg-[#ef93aa] text-[#5b1f30] ") + " text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight"}
               >
                 🛒 רשימת קניות{groceryRecipes.length > 0 ? ' (' + groceryRecipes.length + ')' : ''}
               </button>
@@ -3431,7 +3519,7 @@ export default function Home() {
                 type="button"
                 onClick={handleToggleCookingMode}
                 className={
-                  'flex-1 min-w-0 min-h-11 px-2 py-2.5 sm:px-3 sm:py-3 rounded-full font-extrabold text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight ' +
+                  'flex-1 min-w-0 min-h-11 px-1.5 py-1.5 sm:px-3 sm:py-2.5 rounded-full font-extrabold text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight ' +
                   (cookingMode ? 'bg-[#14532d] text-white ring-2 ring-[#2a9d8f]' : 'bg-[#2a9d8f] hover:bg-[#238578] text-white')
                 }
               >
@@ -3441,7 +3529,7 @@ export default function Home() {
                 type="button"
                 onClick={() => setIsCookSettingsOpen((prev) => !prev)}
                 aria-label="המרות ועוד"
-                className="flex-1 min-w-0 min-h-11 px-2 py-2.5 sm:px-3 sm:py-3 rounded-full bg-[#fdfaf1] hover:bg-[#f3ecd9] border-2 border-[#14532d] text-[#14532d] font-extrabold text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight flex items-center justify-center gap-1.5 flex-wrap"
+                className="flex-1 min-w-0 min-h-11 px-1.5 py-1.5 sm:px-3 sm:py-2.5 rounded-full bg-[#fdfaf1] hover:bg-[#f3ecd9] border-2 border-[#14532d] text-[#14532d] font-extrabold text-[clamp(0.72rem,3.6vw,0.875rem)] shadow-md transition-all active:scale-95 cursor-pointer leading-tight flex items-center justify-center gap-1.5 flex-wrap"
               >
                 <span>⚙️</span>
                 <span>המרות ועוד</span>
@@ -3458,12 +3546,12 @@ export default function Home() {
             <div
               dir="rtl"
               onClick={() => setIsCookSettingsOpen(false)}
-              className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:p-4"
+              className="layer-conversions fixed inset-0 bg-black/65 flex items-end sm:items-center justify-center p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:p-4"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
                 className={
-                  'w-full max-w-2xl max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh] overflow-y-auto overscroll-contain [touch-action:pan-y] [-webkit-overflow-scrolling:touch] p-4 sm:p-6 rounded-[1.75rem] border-2 shadow-2xl space-y-4 ' +
+                  'w-full max-w-2xl max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh] overflow-y-auto overscroll-contain modal-scroll [touch-action:pan-y] [-webkit-overflow-scrolling:touch] p-4 sm:p-6 rounded-[1.75rem] border-2 shadow-2xl space-y-4 ' +
                   (darkMode
                     ? 'bg-[#12291f] border-[#2a9d8f]/70 text-[#f5eedd] shadow-[inset_0_0_0_3px_#12291f,inset_0_0_0_4px_rgba(232,162,180,0.5)]'
                     : 'bg-[#fdfaf1] border-[#14532d] text-[#173d2a] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4]')
@@ -3755,13 +3843,13 @@ export default function Home() {
             <div
               dir="rtl"
               onClick={() => setIsSaveBookModalOpen(false)}
-              className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:p-4"
+              className="layer-save fixed inset-0 bg-black/65 flex items-end sm:items-center justify-center p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:p-4"
             >
               <form
                 onSubmit={handleSubmitSaveBookModal}
                 onClick={(e) => e.stopPropagation()}
                 className={
-                  'w-full max-w-lg max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh] overflow-y-auto overscroll-contain [touch-action:pan-y] [-webkit-overflow-scrolling:touch] p-4 sm:p-6 rounded-[1.75rem] border-2 shadow-2xl space-y-4 ' +
+                  'w-full max-w-lg max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh] overflow-y-auto overscroll-contain modal-scroll [touch-action:pan-y] [-webkit-overflow-scrolling:touch] p-4 sm:p-6 rounded-[1.75rem] border-2 shadow-2xl space-y-4 ' +
                   (darkMode
                     ? 'bg-[#12291f] border-[#2a9d8f]/70 text-[#f5eedd] shadow-[inset_0_0_0_3px_#12291f,inset_0_0_0_4px_rgba(232,162,180,0.5)]'
                     : 'bg-[#fdfaf1] border-[#14532d] text-[#173d2a] shadow-[inset_0_0_0_3px_#fdfaf1,inset_0_0_0_4px_#e8a2b4]')

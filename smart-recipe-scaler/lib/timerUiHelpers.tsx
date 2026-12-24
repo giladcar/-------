@@ -94,7 +94,7 @@ export function TimerActionToast({ message, type = 'start', onClose }: TimerActi
       dir="rtl"
       role="status"
       aria-live="polite"
-      className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[90] max-w-[92vw] sm:max-w-lg transition-all"
+      className="layer-toast fixed bottom-5 left-1/2 -translate-x-1/2 max-w-[92vw] sm:max-w-lg transition-all"
     >
       <div
         className={
@@ -141,7 +141,7 @@ export function TimerFinishedModal({
       dir="rtl"
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      className="layer-timer-finished fixed inset-0 flex items-center justify-center bg-black/70 p-3"
     >
       <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-amber-400 shadow-2xl p-6 text-center space-y-5">
         <div className="mx-auto w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-950/70 border-2 border-amber-400 flex items-center justify-center text-4xl animate-bounce">

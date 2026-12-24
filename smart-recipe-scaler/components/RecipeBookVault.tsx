@@ -334,14 +334,24 @@ function servingsLabel(n: number): string {
 
 // גליף שבר בגופן גדול וברור, שלא ייראה כמו %.
 function FractionText({ text }: { text: string }) {
-  const parts = text.split(/([½¾¼⅓⅔])/g);
+  const estimate = String(text || '').match(/^(.*?)(\(\s*~\s*[\d.,]+\s*גרם(?:\s*,\s*הערכה)?\s*\))(.*)$/);
+  if (estimate) {
+    return (
+      <>
+        <FractionText text={estimate[1]} />
+        <span dir="rtl" className="gram-estimate">{estimate[2]}</span>
+        <FractionText text={estimate[3]} />
+      </>
+    );
+  }
+  const parts = text.split(/([½¾¼⅓⅔⅛])/g);
   return (
     <>
       {parts.map((p, i) =>
-        /[½¾¼⅓⅔]/.test(p) ? (
+        /[½¾¼⅓⅔⅛]/.test(p) ? (
           <span
             key={i}
-            className="inline-block text-[1.35em] leading-none font-bold align-[-0.1em]"
+            className="fraction-glyph"
           >
             {p}
           </span>
@@ -593,6 +603,18 @@ export default function RecipeBookVault({
     setMoveCustomSubCategory('');
     setIsBulkMoveOpen(true);
   };
+
+  useEffect(() => {
+    if (!bulkConfirmAction && !isBulkMoveOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      if (bulkConfirmAction) setBulkConfirmAction(null);
+      else setIsBulkMoveOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [bulkConfirmAction, isBulkMoveOpen]);
 
   const handleConfirmBulkMove = (e: React.FormEvent) => {
     e.preventDefault();
@@ -913,10 +935,12 @@ export default function RecipeBookVault({
           <div>
             <h2 className="font-black text-base sm:text-lg flex flex-wrap items-center gap-2">
               <span>
-                📚 {recipesCountLabel(countRecipesInBook(savedRecipes))} בספר
-                {savedRecipes.length !== countRecipesInBook(savedRecipes)
-                  ? ' (' + savedRecipes.length + ' עותקים בניהול, כולל כפילויות)'
-                  : ''}
+                <span className="block">📚 {recipesCountLabel(countRecipesInBook(savedRecipes))} בספר</span>
+                {savedRecipes.length !== countRecipesInBook(savedRecipes) ? (
+                  <span className="block text-xs font-bold opacity-80">
+                    {savedRecipes.length} עותקים בעריכה, כולל כפילויות
+                  </span>
+                ) : null}
               </span>
               <span className={"text-xs font-bold px-2.5 py-1 rounded-full " + (darkMode ? "bg-amber-500/25 text-amber-300" : "bg-amber-500/15 text-amber-700")}>
                 ⭐{' '}
@@ -930,7 +954,7 @@ export default function RecipeBookVault({
             </p>
             {savedRecipes.length > countRecipesInBook(savedRecipes) && (
               <p className="text-xs mt-1.5 font-semibold text-amber-700 dark:text-amber-300">
-                שים לב: יש עותקים כפולים של אותו מתכון בניהול. בספר ובייצוא כל מתכון מוצג פעם אחת, ולא נמחק כלום — אפשר למחוק כאן עותק מיותר.
+                שים לב: בעריכה יש עותקים נוספים של אותו מתכון (למשל בקטגוריות שונות). בספר ובייצוא כל מתכון מוצג פעם אחת בלבד. שום עותק לא נמחק מעצמו — אפשר להשאיר את כולם, ולמחוק ידנית רק אם אתה רוצה.
               </p>
             )}
           </div>
@@ -1058,11 +1082,11 @@ export default function RecipeBookVault({
         {bulkConfirmAction && (
           <div
             dir="rtl"
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            className="layer-confirm fixed inset-0 bg-black/70 flex items-center justify-center p-3"
           >
             <div
               className={
-                'w-full max-w-md p-6 rounded-3xl border shadow-2xl space-y-4 ' +
+                'w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto modal-scroll p-5 rounded-3xl border-2 shadow-2xl space-y-4 ' +
                 (darkMode
                   ? 'bg-slate-900 border-slate-700 text-slate-100'
                   : 'bg-white border-stone-200 text-stone-900')
@@ -1117,7 +1141,7 @@ export default function RecipeBookVault({
             dir="rtl"
             role="status"
             aria-live="polite"
-            className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-xl px-4 py-3.5 rounded-2xl shadow-2xl border flex items-center justify-between gap-3"
+            className="layer-toast fixed bottom-5 left-1/2 -translate-x-1/2 w-[92%] max-w-xl px-4 py-3.5 rounded-2xl shadow-2xl border flex items-center justify-between gap-3"
             style={{
               backgroundColor:
                 bulkToast.type === 'delete'
@@ -1230,12 +1254,12 @@ export default function RecipeBookVault({
         {isBulkMoveOpen && (
           <div
             dir="rtl"
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            className="layer-confirm fixed inset-0 bg-black/70 flex items-center justify-center p-3"
           >
             <form
               onSubmit={handleConfirmBulkMove}
               className={
-                'w-full max-w-md p-6 rounded-3xl border shadow-2xl space-y-4 ' +
+                'w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto modal-scroll p-5 rounded-3xl border-2 shadow-2xl space-y-4 ' +
                 (darkMode
                   ? 'bg-slate-900 border-slate-700 text-slate-100'
                   : 'bg-white border-stone-200 text-stone-900')
@@ -1571,16 +1595,7 @@ export default function RecipeBookVault({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (
-                                    typeof window === 'undefined' ||
-                                    window.confirm(
-                                      'האם אתה בטוח שאתה רוצה למחוק את "' + rec.title + '"?'
-                                    )
-                                  ) {
-                                    onDeleteRecipe(rec.id);
-                                  }
-                                }}
+                                onClick={() => onDeleteRecipe(rec.id)}
                                 className="col-span-3 py-2 rounded-xl bg-red-600/12 hover:bg-red-600 text-red-600 hover:text-white font-bold text-xs transition-colors cursor-pointer"
                               >
                                 מחק
@@ -1816,16 +1831,7 @@ export default function RecipeBookVault({
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                if (
-                                  typeof window === 'undefined' ||
-                                  window.confirm(
-                                    'האם אתה בטוח שאתה רוצה למחוק את "' + rec.title + '"?'
-                                  )
-                                ) {
-                                  onDeleteRecipe(rec.id);
-                                }
-                              }}
+                              onClick={() => onDeleteRecipe(rec.id)}
                               className="col-span-3 py-2 rounded-xl bg-red-600/12 hover:bg-red-600 text-red-600 hover:text-white font-bold text-xs transition-colors cursor-pointer"
                             >
                               מחק

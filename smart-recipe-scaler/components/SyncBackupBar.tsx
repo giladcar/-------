@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   createLocalStorageBackup,
   exportAsSyncCode,
@@ -13,6 +13,14 @@ interface SyncBackupBarProps {
 
 export default function SyncBackupBar({ darkMode }: SyncBackupBarProps) {
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopImmediatePropagation(); setIsModalOpen(false); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isModalOpen]);
   const [importText, setImportText] = useState<string>('');
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
@@ -108,7 +116,7 @@ export default function SyncBackupBar({ darkMode }: SyncBackupBarProps) {
 
       {isModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="layer-sync fixed inset-0 bg-black/70 flex items-center justify-center p-3"
           onClick={() => setIsModalOpen(false)}
         >
           <div

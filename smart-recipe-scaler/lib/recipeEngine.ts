@@ -369,7 +369,7 @@ export function cleanRecipeLinePrefix(line: string): string {
 }
 
 const GROUP_HEADING_KNOWN_RE =
-  /^(?:לציפוי|להגשה|לרוטב|לבצק|למילוי|למלית|לקרם|לקישוט|לבסיס|לתחתית|לשכבה(?:\s+\S+)?|לגנאש|לסירופ|לזיגוג|לטופינג|ציפוי|רוטב|בצק|מילוי|מלית|קרם|גנאש|בסיס|תחתית|for\s+the\s+[a-z][a-z\s-]{1,28}|for\s+(?:frosting|glaze|topping|filling|sauce|serving|dough|base|ganache)|to\s+serve|frosting|glaze|topping|filling|sauce|dough|base|ganache|serving)$/i;
+  /^(?:לציפוי|לקצפת|לקצפת\s+השמנת|לשכבת\s+הקצפת|לשכבת\s+הציפוי|להגשה|לרוטב|לבצק|למילוי|למלית|לקרם|לקישוט|לבסיס|לתחתית|לשכבה(?:\s+\S+)?|לגנאש|לסירופ|לזיגוג|לטופינג|ציפוי|קצפת|רוטב|בצק|מילוי|מלית|קרם|גנאש|בסיס|תחתית|for\s+the\s+[a-z][a-z\s-]{1,28}|for\s+(?:frosting|glaze|topping|filling|sauce|serving|dough|base|ganache)|to\s+serve|frosting|glaze|topping|filling|sauce|dough|base|ganache|serving)$/i;
 
 const SECTION_LABEL_RE =
   /^(?:אופן\s+ההכנה|אופן\s+הכנה|שלבי\s+ההכנה|שלבי\s+הכנה|הוראות\s+ההכנה|הוראות\s+הכנה|הוראות|הכנה|ה?מצרכים|ה?מרכיבים|רכיבים|חומרים|הערה|הערות|טיפ|טיפים|שימו\s+לב|שים\s+לב|שלב\s*\d+|instructions?|directions?|steps?|method|ingredients?|notes?|tips?|step\s*\d+)$/i;
@@ -412,7 +412,7 @@ export function isNoQuantityIngredientLine(line: string): boolean {
   if (/(?:לפי\s+הטעם|לקישוט|להגשה|to\s+taste|for\s+garnish)\s*$/i.test(s)) {
     return s.split(/\s+/).length <= 5;
   }
-  return /^(?:שמנת\s+(?:חמוצה|מתוקה|להקצפה)|שמנת|מלח(?:\s+ופלפל(?:\s+שחור)?)?|פלפל\s+שחור|שמן\s+זית|שמן|סוכר|אבקת\s+סוכר|קקאו|קינמון|פטרוזיליה(?:\s+קצוצה)?|כוסברה(?:\s+קצוצה)?|שמיר(?:\s+קצוץ)?|בזיליקום|אגוזים\s+קצוצים|שקדים\s+פרוסים|פירורי\s+לחם|גבינה\s+מגורדת|פרמזן\s+מגורד|מיץ\s+לימון|גרידת\s+לימון|תמצית\s+וניל|אבקת\s+אפייה|סודה\s+לשתייה|sour\s+cream|heavy\s+cream|salt(?:\s+and\s+pepper)?|black\s+pepper|olive\s+oil|powdered\s+sugar|vanilla\s+extract|baking\s+powder)$/i.test(
+  return /^(?:שמנת\s+(?:חמוצה|מתוקה|להקצפה)|שמנת|מלח(?:\s+ופלפל(?:\s+שחור)?)?|פלפל\s+שחור|שמן\s+זית|שמן|סוכר|אבקת\s+סוכר|קקאו|קינמון|פטרוזיליה(?:\s+קצוצה)?|כוסברה(?:\s+קצוצה)?|שמיר(?:\s+קצוץ)?|בזיליקום|אגוזים\s+קצוצים|שוקולד\s+(?:קצוץ|מגורד|מריר|חלב)|שקדים\s+פרוסים|פירורי\s+לחם|גבינה\s+מגורדת|פרמזן\s+מגורד|מיץ\s+לימון|גרידת\s+לימון|תמצית\s+וניל|אבקת\s+אפייה|סודה\s+לשתייה|sour\s+cream|heavy\s+cream|salt(?:\s+and\s+pepper)?|black\s+pepper|olive\s+oil|powdered\s+sugar|vanilla\s+extract|baking\s+powder)$/i.test(
     s
   );
 }
@@ -523,7 +523,7 @@ export function splitGroupHeadingIngredientLine(line: string): string[] | null {
 
   // בלי נקודתיים: "לציפוי 100 גרם שוקולד" / "For the frosting 100g butter"
   const noColon = body.match(
-    /^(לציפוי|להגשה|לרוטב|לבצק|למילוי|למלית|לקרם|לקישוט|לבסיס|לתחתית|לגנאש|לסירופ|לזיגוג|for\s+the\s+(?:frosting|glaze|topping|filling|sauce|serving|dough|base|ganache))\s+(.+)$/i
+    /^(לציפוי|לקצפת|להגשה|לרוטב|לבצק|למילוי|למלית|לקרם|לקישוט|לבסיס|לתחתית|לגנאש|לסירופ|לזיגוג|for\s+the\s+(?:frosting|glaze|topping|filling|sauce|serving|dough|base|ganache|whipped\s+cream))\s+(.+)$/i
   );
   // בלי נקודתיים מפצלים רק אם ההמשך באמת מתחיל כמצרך (כמות/יחידה/מצרך בלי כמות),
   // כדי שכותרת רב־מילית כמו "לבצק הארוך" לא תתפצל לכותרת "לבצק" ומצרך "הארוך".

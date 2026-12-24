@@ -9,7 +9,7 @@ import {
 
 export const maxDuration = 30;
 
-const MAX_PAYLOAD_BYTES = 1_500_000; // 1.5MB הגבלת גודל קלט
+const MAX_PAYLOAD_BYTES = 3_800_000; // תוכן עברי מהדפדפן גדול בבתים — לא לפסול ריליי תקין
 
 const normalizeServerUrl = (u: string): string => {
   const t = u.trim();
@@ -42,19 +42,20 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    if (rawHtml && rawHtml.length > 150) {
-      const parsedFromHtml = await parseHtmlForRecipe(rawHtml, sourceHint);
-      if (parsedFromHtml) {
-        if (url && !parsedFromHtml.sourceUrl) parsedFromHtml.sourceUrl = url;
-        return NextResponse.json(parsedFromHtml, { status: 200 });
+    // תוכן שהגיע מהדפדפן: אם לא נמצא בו מתכון, מחזירים מיד כדי שהלקוח
+    // ינסה את המסלול הבא — לא מריצים שוב את כל חיפוש השרת מאפס.
+    if ((rawHtml && rawHtml.length > 150) || (rawText && rawText.length > 100)) {
+      const parsed = rawHtml && rawHtml.length > 150
+        ? await parseHtmlForRecipe(rawHtml, sourceHint)
+        : await parsePlainTextForRecipe(rawText, sourceHint);
+      if (parsed) {
+        if (url && !parsed.sourceUrl) parsed.sourceUrl = url;
+        return NextResponse.json(parsed, { status: 200 });
       }
-    }
-
-    if (rawText && rawText.length > 100) {
-      const parsedFromText = await parsePlainTextForRecipe(rawText, sourceHint);
-      if (parsedFromText) {
-        return NextResponse.json(parsedFromText, { status: 200 });
-      }
+      return NextResponse.json(
+        { error: 'לא נמצא מתכון בתוכן שהתקבל מהמסלול הזה.', kind: 'relay_parse' },
+        { status: 422 }
+      );
     }
 
     if (!url) {

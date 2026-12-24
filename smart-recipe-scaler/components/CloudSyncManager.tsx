@@ -62,6 +62,14 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
   const [inputKey, setInputKey] = useState<string>(DEFAULT_CLOUD_SYNC_KEY);
   const [fbConfigJsonInput, setFbConfigJsonInput] = useState<string>('');
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopImmediatePropagation(); setIsModalOpen(false); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isModalOpen]);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [statusNote, setStatusNote] = useState<string>('');
 
@@ -534,7 +542,7 @@ export default function CloudSyncManager({ darkMode }: CloudSyncManagerProps) {
 
       {isModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="layer-sync fixed inset-0 bg-black/70 flex items-center justify-center p-3"
           onClick={() => setIsModalOpen(false)}
         >
           <div

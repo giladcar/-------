@@ -1,7 +1,7 @@
 'use client';
 import { formatSecondsClock } from '@/lib/timerUiHelpers';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   getReminderOptionsForSeconds,
   getLogicalDefaultReminderMinutes,
@@ -49,6 +49,14 @@ export function ActiveTimersPanel({
     type: 'remove' | 'reset';
     timer: ActiveTimerItem;
   } | null>(null);
+  useEffect(() => {
+    if (!pendingTimerAction) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopImmediatePropagation(); setPendingTimerAction(null); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [pendingTimerAction]);
 
     const customTotalSeconds =
     Math.max(0, parseInt(customMinutes || '0', 10) || 0) * 60 +
@@ -314,13 +322,13 @@ export function ActiveTimersPanel({
       {pendingTimerAction && (
         <div
           dir="rtl"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          className="layer-confirm fixed inset-0 flex items-center justify-center bg-black/70 p-3"
           onClick={() => setPendingTimerAction(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className={
-              'w-full max-w-sm rounded-2xl border p-5 shadow-2xl space-y-4 ' +
+              'w-full max-w-sm max-h-[calc(100dvh-1.5rem)] overflow-y-auto modal-scroll rounded-2xl border-2 p-5 shadow-2xl space-y-4 ' +
               (darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-stone-200 text-stone-900')
             }
           >
@@ -344,12 +352,12 @@ export function ActiveTimersPanel({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-stretch gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={() => setPendingTimerAction(null)}
                 className={
-                  'px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer ' +
+                  'flex-1 min-h-12 px-4 py-3 rounded-xl text-base font-extrabold border cursor-pointer ' +
                   (darkMode ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700' : 'bg-stone-100 border-stone-300 text-stone-700 hover:bg-stone-200')
                 }
               >
@@ -358,7 +366,7 @@ export function ActiveTimersPanel({
               <button
                 type="button"
                 onClick={confirmTimerAction}
-                className="px-4 py-2 rounded-xl text-xs font-extrabold bg-red-600 hover:bg-red-700 text-white shadow-sm cursor-pointer"
+                className="flex-1 min-h-12 px-4 py-3 rounded-xl text-base font-extrabold bg-red-600 hover:bg-red-700 text-white shadow-sm cursor-pointer"
               >
                 {pendingTimerAction.type === 'remove' ? 'כן, סגור טיימר' : 'כן, אפס טיימר'}
               </button>

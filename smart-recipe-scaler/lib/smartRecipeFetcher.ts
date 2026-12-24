@@ -14,6 +14,7 @@ import {
   isServingsMetaLine,
   splitGroupHeadingIngredientLine,
 } from './recipeEngine';
+import { callGeminiWithRetryAndFallback, geminiMetaFromResponse, RECIPE_RESPONSE_SCHEMA } from './geminiResilient';
 
 export interface ExtractedRecipePayload {
   title: string;
@@ -22,6 +23,8 @@ export interface ExtractedRecipePayload {
   equipment: string[];
   notes: string[];
   sourceMethod?: string;
+  aiModel?: string;
+  aiThinking?: string;
   yieldText?: string;
   servings?: number;
   prepTimeText?: string;
@@ -101,7 +104,12 @@ async function assertHostResolvesPublic(url: URL): Promise<void> {
   if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) return;
   let records: Array<{ address: string }>;
   try {
-    records = await lookup(host, { all: true });
+    records = await Promise.race([
+      lookup(host, { all: true }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('DNS timeout')), 4000)
+      ),
+    ]);
   } catch {
     throw new RecipeFetchError('network', 'לא הצלחנו להגיע לאתר. בדוק את הקישור ונסה שוב.');
   }
@@ -131,6 +139,11 @@ async function safeFetchText(
       if (!location || hop === 5) throw new RecipeFetchError('network', 'האתר הפנה יותר מדי פעמים.');
       current = assertPublicHttpUrl(new URL(location, current).toString());
       continue;
+    }
+    if (!res.ok) {
+      // גוף דף שגיאה/אתגר עלול להיות קטוע — לא קוראים אותו, מחזירים סטטוס מיד
+      try { await res.body?.cancel(); } catch { /* ignore */ }
+      return { ok: false, status: res.status, text: '', finalUrl: current.toString() };
     }
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (contentType && !/(text\/|application\/(json|xml|xhtml\+xml|ld\+json)|\+xml)/.test(contentType)) {
@@ -189,6 +202,46 @@ function firstFulfilled<T>(promises: Array<Promise<T>>): Promise<T> {
           }
         }
       );
+    });
+  });
+}
+
+/**
+ * מרוץ מועמדים: מועמד טוב (ציון >= 55) חוזר מיד כמו במסלול הישן;
+ * מועמד חלקי תקין נשמר ומחכה עד 2.5 שניות למועמד טוב יותר, ואז חוזר
+ * כמות שהוא במקום שגיאה. שום מסלול איטי לא מעכב הצלחה מהירה.
+ */
+function firstGoodCandidate(
+  tasks: Array<Promise<ExtractedRecipePayload>>,
+  graceMs = 2500
+): Promise<ExtractedRecipePayload> {
+  return new Promise((resolve, reject) => {
+    if (tasks.length === 0) { reject(new Error('No candidate tasks')); return; }
+    let settled = false;
+    let failed = 0;
+    let partial: ExtractedRecipePayload | null = null;
+    let graceTimer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (val: ExtractedRecipePayload) => {
+      if (settled) return;
+      settled = true;
+      if (graceTimer) clearTimeout(graceTimer);
+      resolve(val);
+    };
+    tasks.forEach((t) => {
+      Promise.resolve(t).then((val) => {
+        if (settled || !val) return;
+        if (scoreExtractedRecipe(val) >= 55) { finish(val); return; }
+        if (!partial || scoreExtractedRecipe(val) > scoreExtractedRecipe(partial)) partial = val;
+        if (!graceTimer) {
+          graceTimer = setTimeout(() => { if (partial) finish(partial); }, graceMs);
+        }
+      }).catch(() => {
+        failed += 1;
+        if (!settled && failed === tasks.length) {
+          if (partial) finish(partial);
+          else reject(new Error('All candidate routes failed'));
+        }
+      });
     });
   });
 }
@@ -295,7 +348,7 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
   );
 
   const groupHeaderRe =
-    /^(?:###\s*)?(לציפוי|להגשה|למילוי|לבצק|לרוטב|למלית|לקישוט|לקרם|לבסיס|לתחתית|לגנאש|לסירופ|לזיגוג|ציפוי|רוטב|בצק|מילוי|קרם|גנאש|בסיס|for\s+the\s+[a-z][a-z\s-]*|frosting|glaze|topping|filling|sauce|dough|base|ganache)\s*:?$/i;
+    /^(?:###\s*)?(לציפוי|לקצפת|לשכבת\s+הקצפת|להגשה|למילוי|לבצק|לרוטב|למלית|לקישוט|לקרם|לבסיס|לתחתית|לגנאש|לסירופ|לזיגוג|ציפוי|קצפת|רוטב|בצק|מילוי|קרם|גנאש|בסיס|for\s+the\s+[a-z][a-z\s-]*|frosting|glaze|topping|filling|sauce|dough|base|ganache)\s*:?$/i;
   const cleanEquipment = payload.equipment
     .map((e) => e.trim())
     .filter((e) => !isNoiseLine(e) && !groupHeaderRe.test(e));
@@ -321,7 +374,7 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
   }
 
   const groupedIngredients = cleanIngredients.map((line) =>
-    /^(?:לציפוי|להגשה|למילוי|למלית|לבצק|לרוטב|לקרם|לקישוט|לבסיס|לתחתית|לגנאש|ציפוי|רוטב|בצק|מילוי|קרם|גנאש|בסיס|for the [a-z ]{2,30}|frosting|glaze|topping|filling|sauce|dough|base|ganache)\s*:?$/i.test(line)
+    /^(?:לציפוי|לקצפת|לשכבת\s+הקצפת|להגשה|למילוי|למלית|לבצק|לרוטב|לקרם|לקישוט|לבסיס|לתחתית|לגנאש|ציפוי|קצפת|רוטב|בצק|מילוי|קרם|גנאש|בסיס|for the [a-z ]{2,30}|frosting|glaze|topping|filling|sauce|dough|base|ganache)\s*:?$/i.test(line)
       ? '### ' + line.replace(/:\s*$/, '')
       : line
   );
@@ -367,7 +420,29 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
       keptSteps.push(step);
     }
   }
-  const finalIngredients = [...groupedIngredients, ...movedGroupItems].filter((item, idx, arr) => {
+  // מצרכי ציפוי/קצפת שכתובים רק בתוך שלב ("מקציפים 250 מ\"ל שמנת מתוקה עם 2 כפות סוכר")
+  // נוספים גם למצרכים כדי שיוכפלו, בלי למחוק את השלב עצמו.
+  const embeddedGroupItems: string[] = [];
+  for (const step of keptSteps) {
+    const groupWord = step.match(/(לקצפת|לציפוי|קצפת|ציפוי|לגנאש|גנאש|לקרם|קרם)/);
+    if (!groupWord) continue;
+    const qtyRe = /(\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:מ"ל|מל|ליטר|גרם|ק"ג|כוסות|כוס|כפות|כף|כפיות|כפית|חבילות|חבילה|גביע|מיכל)\s+[א-ת][א-ת\s"']{1,28}?)(?=\s+(?:עם|ו(?=[א-ת])|עד|למשך|במשך|על|מעל|לתוך|בקערה|במיקסר)|[.,;:)]|$)/g;
+    const found: string[] = [];
+    let qm: RegExpExecArray | null;
+    while ((qm = qtyRe.exec(step)) !== null) {
+      const item = qm[1].replace(/\s+/g, ' ').replace(/\s+(?:ו|עם)$/, '').trim();
+      if (item.length >= 5 && !/דקות|מעלות/.test(item)) found.push(item);
+    }
+    if (found.length === 0) continue;
+    const heading = '### ' + (groupWord[1].startsWith('ל') ? groupWord[1] : 'ל' + groupWord[1]);
+    const already = [...groupedIngredients, ...movedGroupItems, ...embeddedGroupItems];
+    const fresh = found.filter((f) => !already.some((a) => a.replace(/^###\s*/, '') === f));
+    if (fresh.length > 0) {
+      if (!already.includes(heading)) embeddedGroupItems.push(heading);
+      embeddedGroupItems.push(...fresh);
+    }
+  }
+  const finalIngredients = [...groupedIngredients, ...movedGroupItems, ...embeddedGroupItems].filter((item, idx, arr) => {
     if (!item.startsWith('### ')) return true;
     const next = arr[idx + 1];
     return Boolean(next && !next.startsWith('### '));
@@ -389,8 +464,13 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
     ...cleanNotes,
     ...keptSteps,
   ].join('\n');
+  const rawYield = (payload.yieldText || '').trim();
+  const panYield = /^תבנית(?:\s|$)/.test(rawYield) ? rawYield : '';
+  if (panYield && !finalEquipment.some((e) => e.includes(panYield) || panYield.includes(e))) {
+    finalEquipment.push(panYield);
+  }
   const yieldText =
-    (payload.yieldText || '').trim() ||
+    (panYield ? '' : rawYield) ||
     (() => {
       const m = metaText
         .replace(/\u05BE/g, '-')
@@ -398,7 +478,7 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
       return m ? (m[1] || m[2] || '').replace(/\s+/g, ' ').trim() : undefined;
     })();
   const servings =
-    payload.servings ??
+    (panYield ? undefined : payload.servings) ??
     (yieldText ? extractRecipeServings(yieldText) : undefined) ??
     extractRecipeServings(metaText);
   const times = extractRecipeTimes(metaText);
@@ -423,8 +503,8 @@ function sanitizeExtractedPayload(payload: ExtractedRecipePayload): ExtractedRec
 /** שם מקור בשפה פשוטה, בלי ז'רגון טכני */
 export function friendlySourceMethod(raw: string | undefined): string {
   const m = (raw || '').toLowerCase();
-  if (raw === 'מהאתר עצמו' || raw === 'מכרטיס המתכון באתר' || raw === 'מהדף' || raw === 'בעזרת AI' || raw === 'דרך מסלול גיבוי') return raw;
-  if (m.includes('proxy') || m.includes('archive') || m.includes('reader') || m.includes('gateway') || m.includes('cache') || m.includes('wayback') || m.includes('jina')) return 'דרך מסלול גיבוי';
+  if (raw === 'מהאתר עצמו' || raw === 'מכרטיס המתכון באתר' || raw === 'מהדף' || raw === 'בעזרת AI' || raw === 'דרך מסלול נוסף') return raw;
+  if (m.includes('proxy') || m.includes('archive') || m.includes('reader') || m.includes('gateway') || m.includes('cache') || m.includes('wayback') || m.includes('jina')) return 'דרך מסלול נוסף';
   if (m.includes('ai') || m.includes('gemini')) return 'בעזרת AI';
   if (m.includes('recipe card') || m.includes('wprm') || m.includes('tasty')) return 'מכרטיס המתכון באתר';
   if (m.includes('json-ld') || m.includes('microdata') || m.includes('wordpress') || m.includes('wp')) return 'מהאתר עצמו';
@@ -672,21 +752,16 @@ async function extractWithGeminiIfConfigured(
       'Ignore the story/introduction, author name, date, ads, comments, related recipes and navigation — a long descriptive sentence without a quantity is never an ingredient. Servings/yield lines (מנות: כ-25 לביבות) go to yieldText, never to ingredients. Do not duplicate ingredients or steps. Keep original language (Hebrew/English).\n\n' +
       trimmedText;
 
-    const res = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        signal: AbortSignal.timeout(45000),
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.1,
-          },
-        }),
-      }
-    );
+    const res = await callGeminiWithRetryAndFallback(apiKey, {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        responseSchema: RECIPE_RESPONSE_SCHEMA,
+        temperature: 0.1,
+        maxOutputTokens: 16384,
+        thinkingConfig: { thinkingLevel: 'HIGH' },
+      },
+    });
 
     if (!res.ok) return null;
     const data = await res.json();
@@ -705,6 +780,8 @@ async function extractWithGeminiIfConfigured(
       cookTimeText: typeof parsed.cookTimeText === 'string' ? parsed.cookTimeText : undefined,
       totalTimeText: typeof parsed.totalTimeText === 'string' ? parsed.totalTimeText : undefined,
       sourceMethod: methodLabel + ' + AI',
+      aiModel: geminiMetaFromResponse(res).aiModel,
+      aiThinking: geminiMetaFromResponse(res).aiThinking,
     });
   } catch {
     return null;
@@ -719,6 +796,8 @@ export async function parsePlainTextForRecipe(
   if (!rawText || isBlockedPage(rawText)) return null;
 
   const cleanedLines = rawText
+    .replace(/^#{1,6}\s+(מצרכים|מרכיבים|רכיבים|חומרים|אופן ההכנה|שלבי הכנה|הוראות הכנה|הערות|טיפים)\s*:?\s*$/gim, '$1:')
+    .replace(/\*\*([^*]{2,60})\*\*/g, '$1')
     .split('\n')
     .filter(
       (line) =>
@@ -743,8 +822,8 @@ export async function parsePlainTextForRecipe(
     totalTimeText: smart.totalTimeText,
   });
 
-  // Gemini קיים רק כגיבוי כשאין מועמד טוב — לא כברירת מחדל ולא בעלות חדשה
-  if (!candidate || scoreExtractedRecipe(candidate) < 55) {
+  // Gemini קיים רק כגיבוי כשאין שום מועמד — מועמד חלקי תקין חוזר מיד
+  if (!candidate) {
     const aiCandidate = await extractWithGeminiIfConfigured(cleanedLines, methodLabel);
     const best = pickBestCandidate([candidate, aiCandidate]);
     if (best) return best;
@@ -1037,9 +1116,10 @@ export async function parseHtmlForRecipe(
   );
 
   const best = pickBestCandidate(candidates);
-  if (best && scoreExtractedRecipe(best) >= 55) return best;
+  // מועמד תקין, גם חלקי, חוזר מיד — לא מחכים ל-AI ולא פוסלים אותו
+  if (best) return best;
 
-  // 5. Gemini קיים רק כגיבוי אם כבר מוגדר ואין מועמד טוב
+  // 5. Gemini קיים רק כגיבוי אם כבר מוגדר ואין שום מועמד מקומי
   const aiCandidate = await extractWithGeminiIfConfigured(cleanText, methodLabel);
   return pickBestCandidate([best, aiCandidate]);
 }
@@ -1062,6 +1142,8 @@ async function tryWordPressRestApi(parsedUrl: URL): Promise<ExtractedRecipePaylo
     origin + '/wp-json/wp/v2/wprm_recipe?slug=' + encodeURIComponent(decodedSlug),
     origin + '/wp-json/wp/v2/pages?slug=' + encodeURIComponent(decodedSlug),
     origin + '/wp-json/wp/v2/posts?search=' + encodeURIComponent(searchWords) + '&per_page=3',
+    origin + '/wp-json/wp/v2/pages?search=' + encodeURIComponent(searchWords) + '&per_page=3',
+    origin + '/wp-json/wp/v2/search?search=' + encodeURIComponent(searchWords) + '&per_page=5&type=post',
   ];
 
   const wpTasks = wpEndpoints.map(async (endpoint) => {
@@ -1079,6 +1161,25 @@ async function tryWordPressRestApi(parsedUrl: URL): Promise<ExtractedRecipePaylo
     if (!Array.isArray(data) || data.length === 0) throw new Error('Empty WP response');
 
     for (const post of data) {
+      // אימות זהות: לא מקבלים מתכון אחר מתוצאת חיפוש
+      const postSlug = typeof post?.slug === 'string' ? post.slug : '';
+      let postPathSlug = '';
+      try {
+        const linkSegs = new URL(String(post?.link || '')).pathname.split('/').filter(Boolean);
+        postPathSlug = decodeURIComponent(linkSegs[linkSegs.length - 1] || '');
+      } catch { postPathSlug = ''; }
+      const identity = postPathSlug || postSlug;
+      if (identity && identity !== decodedSlug && identity !== rawSlug.toLowerCase()) continue;
+      if (!post?.content?.rendered && typeof post?.url === 'string' && post.url) {
+        try {
+          const pageRes = await safeFetchText(post.url, CHROME_HEADERS, 8500);
+          if (pageRes.ok && !isBlockedPage(pageRes.text)) {
+            const extracted = await parseHtmlForRecipe(pageRes.text, 'WordPress API', decodeHtmlEntities(String(post.title || '')));
+            if (extracted) return extracted;
+          }
+        } catch { /* ממשיכים */ }
+        continue;
+      }
       const renderedHtml = post?.content?.rendered;
       const renderedTitle = post?.title?.rendered ? decodeHtmlEntities(post.title.rendered) : '';
       if (typeof renderedHtml === 'string' && renderedHtml.length > 50) {
@@ -1106,13 +1207,7 @@ async function tryWordPressRestApi(parsedUrl: URL): Promise<ExtractedRecipePaylo
     })()
   );
 
-  const settled = await Promise.allSettled(wpTasks);
-  const candidates = settled
-    .filter((r): r is PromiseFulfilledResult<ExtractedRecipePayload> => r.status === 'fulfilled')
-    .map((r) => r.value);
-  const best = pickBestCandidate(candidates);
-  if (!best) throw new Error('No recipe via WordPress API');
-  return best;
+  return firstGoodCandidate(wpTasks);
 }
 
 interface DirectOutcome {
@@ -1146,12 +1241,16 @@ async function tryDirectHtmlVariants(normalizedUrl: string): Promise<ExtractedRe
     cleanBase + '/feed/',
     normalizedUrl + (normalizedUrl.includes('?') ? '&print=1' : '?print=1'),
     cleanBase + '/amp/',
+    cleanBase + '?amp=1',
+    cleanBase + '?output=1',
+    cleanBase + '/?feed=rss2',
+    cleanBase + '?print=pdf',
   ];
   const tasks = candidates.map(async (targetUrl) => {
     const res = await safeFetchText(targetUrl, CHROME_HEADERS, 8500);
     if (!res.ok) throw new Error('Direct HTTP ' + res.status);
     const bodyText = res.text;
-    if (targetUrl.endsWith('/feed/')) {
+    if (targetUrl.includes('/feed/') || targetUrl.includes('feed=rss2')) {
       const cdataMatch = bodyText.match(/<content:encoded><!\[CDATA\[([\s\S]*?)\]\]><\/content:encoded>/i);
       const titleMatch = bodyText.match(/<item>[\s\S]*?<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
       if (cdataMatch && cdataMatch[1]) {
@@ -1164,8 +1263,30 @@ async function tryDirectHtmlVariants(normalizedUrl: string): Promise<ExtractedRe
     if (!extracted) throw new Error('No recipe in direct HTML');
     return extracted;
   });
-  return firstFulfilled(tasks);
+  return firstGoodCandidate(tasks);
 }
+async function trySitemapLookup(normalizedUrl: string): Promise<ExtractedRecipePayload> {
+  const parsed = new URL(normalizedUrl);
+  const slug = decodeURIComponent(parsed.pathname.split('/').filter(Boolean).pop() || '');
+  if (!slug) throw new Error('No slug');
+  const maps = [parsed.origin + '/sitemap.xml', parsed.origin + '/post-sitemap.xml', parsed.origin + '/recipe-sitemap.xml'];
+  const tasks = maps.map(async (mapUrl) => {
+    const res = await safeFetchText(mapUrl, { Accept: 'application/xml,text/xml' }, 8500);
+    if (!res.ok) throw new Error('Sitemap not ok');
+    const locs = [...res.text.matchAll(/<loc>([^<]+)<\/loc>/gi)].map((m) => m[1].trim());
+    const hit = locs.find((u) => {
+      try { return decodeURIComponent(new URL(u).pathname).includes(slug); } catch { return false; }
+    });
+    if (!hit) throw new Error('Slug not in sitemap');
+    const page = await safeFetchText(hit, CHROME_HEADERS, 9000);
+    if (!page.ok || isBlockedPage(page.text)) throw new Error('Sitemap page blocked');
+    const extracted = await parseHtmlForRecipe(page.text, 'מהאתר עצמו');
+    if (!extracted) throw new Error('No recipe via sitemap');
+    return extracted;
+  });
+  return firstGoodCandidate(tasks);
+}
+
 async function tryWaybackMachine(normalizedUrl: string): Promise<ExtractedRecipePayload> {
   const availRes = await safeFetchText(
     'https://archive.org/wayback/available?url=' + encodeURIComponent(normalizedUrl),
@@ -1186,7 +1307,7 @@ async function tryWaybackMachine(normalizedUrl: string): Promise<ExtractedRecipe
   const html = snapRes.text;
   const extracted = await parseHtmlForRecipe(html, 'Web Archive');
   if (!extracted) throw new Error('No recipe in Wayback snapshot');
-  extracted.sourceMethod = 'דרך מסלול גיבוי';
+  extracted.sourceMethod = 'דרך מסלול נוסף';
   return extracted;
 }
 
@@ -1203,7 +1324,7 @@ async function tryProxyAndCloudReaders(normalizedUrl: string): Promise<Extracted
       const html = typeof json?.contents === 'string' ? json.contents : '';
       const extracted = await parseHtmlForRecipe(html, 'Cloud Proxy 1');
       if (!extracted) throw new Error('No recipe in AllOrigins');
-      extracted.sourceMethod = 'דרך מסלול גיבוי';
+      extracted.sourceMethod = 'דרך מסלול נוסף';
       return extracted;
     })(),
 
@@ -1217,7 +1338,20 @@ async function tryProxyAndCloudReaders(normalizedUrl: string): Promise<Extracted
       const html = res.text;
       const extracted = await parseHtmlForRecipe(html, 'Cloud Proxy 2');
       if (!extracted) throw new Error('No recipe in CodeTabs');
-      extracted.sourceMethod = 'דרך מסלול גיבוי';
+      extracted.sourceMethod = 'דרך מסלול נוסף';
+      return extracted;
+    })(),
+
+    (async () => {
+      const res = await safeFetchText(
+        'https://api.allorigins.win/raw?url=' + encodeURIComponent(normalizedUrl),
+        { Accept: 'text/html' },
+        10000
+      );
+      if (!res.ok) throw new Error('AllOrigins raw failed');
+      const extracted = await parseHtmlForRecipe(res.text, 'Cloud Proxy 3');
+      if (!extracted) throw new Error('No recipe in AllOrigins raw');
+      extracted.sourceMethod = 'דרך מסלול נוסף';
       return extracted;
     })(),
 
@@ -1231,7 +1365,7 @@ async function tryProxyAndCloudReaders(normalizedUrl: string): Promise<Extracted
       const txt = res.text;
       const extracted = await parsePlainTextForRecipe(txt, 'Search Index Cache');
       if (!extracted) throw new Error('No recipe in Jina Search');
-      extracted.sourceMethod = 'דרך מסלול גיבוי';
+      extracted.sourceMethod = 'דרך מסלול נוסף';
       return extracted;
     })(),
 
@@ -1249,18 +1383,13 @@ async function tryProxyAndCloudReaders(normalizedUrl: string): Promise<Extracted
       const markdownText = res.text;
       const extracted = await parsePlainTextForRecipe(markdownText, 'Cloud Reader');
       if (!extracted) throw new Error('No recipe in Jina Reader');
-      extracted.sourceMethod = 'דרך מסלול גיבוי';
+      extracted.sourceMethod = 'דרך מסלול נוסף';
       return extracted;
     })(),
   ];
 
-  const settled = await Promise.allSettled(tasks);
-  const candidates = settled
-    .filter((r): r is PromiseFulfilledResult<ExtractedRecipePayload> => r.status === 'fulfilled')
-    .map((r) => r.value);
-  const best = pickBestCandidate(candidates);
-  if (!best) throw new Error('No recipe via proxy/cloud readers');
-  best.sourceMethod = 'דרך מסלול גיבוי';
+  const best = await firstGoodCandidate(tasks);
+  best.sourceMethod = 'דרך מסלול נוסף';
   return best;
 }
 
@@ -1268,63 +1397,91 @@ export async function fetchRecipeFromUrlSmart(rawUrl: string): Promise<Extracted
   const parsedUrl = assertPublicHttpUrl(rawUrl);
   const normalizedUrl = parsedUrl.toString();
   await assertHostResolvesPublic(parsedUrl);
+  const startedAt = Date.now();
 
-  // קודם הדרכים הרגילות: הדף עצמו וה-API הציבורי של האתר (WordPress).
-  // מסלולי העוקף (ארכיון/פרוקסי/קוראים חיצוניים) נכנסים רק כגיבוי נוסף
-  // כשלא נמצא מתכון בדרכים הרגילות, עם אותו ניקוי וציון ביטחון.
-  const [direct, wp] = await Promise.all([
-    tryDirectMain(normalizedUrl),
-    tryWordPressRestApi(parsedUrl).then(
-      (payload) => payload,
-      () => null
-    ),
-  ]);
+  // הדרכים הרגילות במרוץ: הדף עצמו וה-API הציבורי של האתר (WordPress).
+  // הצלחה טובה חוזרת מיד; חלקית נשמרת ולא נזרקת.
+  let directOutcome: DirectOutcome = { payload: null, status: 0, blocked: false, networkError: true };
+  const directTask = (async (): Promise<ExtractedRecipePayload> => {
+    directOutcome = await tryDirectMain(normalizedUrl);
+    if (!directOutcome.payload) throw new Error('No direct recipe');
+    return directOutcome.payload;
+  })();
+  const wpTask = tryWordPressRestApi(parsedUrl);
 
-  const best = pickBestCandidate([direct.payload, wp]);
-  if (best) {
+  let best: ExtractedRecipePayload | null = null;
+  try {
+    best = await firstGoodCandidate([directTask, wpTask]);
+  } catch {
+    best = null;
+  }
+  // מוודאים שמצב הישיר ידוע לצורך הודעת שגיאה מדויקת (כבר הסתיים או יסתיים מהר)
+  if (!best) {
+    await Promise.race([directTask.catch(() => null), new Promise((r) => setTimeout(r, 500))]);
+  }
+
+  if (best && scoreExtractedRecipe(best) >= 55) {
     best.sourceUrl = cleanSourceUrl(best.sourceUrl) || cleanSourceUrl(normalizedUrl);
     return best;
   }
 
-  if (direct.status === 404 || direct.status === 410) {
+  if (!best && (directOutcome.status === 404 || directOutcome.status === 410)) {
     throw new RecipeFetchError(
       'not_found',
       'הדף בקישור לא נמצא. בדוק שהקישור נכון ומוביל לדף מתכון.'
     );
   }
 
-  // גיבוי נוסף כשלא נמצא מתכון בדרכים הרגילות: פורמטים ציבוריים של אותו
-  // אתר (הדפסה/AMP/RSS) ומסלולי העוקף — ארכיון, פרוקסי וקוראים חיצוניים.
-  // כולם עוברים את אותו ניקוי, ונבחר המועמד הטוב ביותר לפי ציון ביטחון.
-  const fallbackSettled = await Promise.allSettled([
-    tryDirectHtmlVariants(normalizedUrl),
-    tryWaybackMachine(normalizedUrl),
-    tryProxyAndCloudReaders(normalizedUrl),
-  ]);
-  const fallbackCandidates = fallbackSettled
-    .filter((r): r is PromiseFulfilledResult<ExtractedRecipePayload> => r.status === 'fulfilled')
-    .map((r) => r.value);
-  const fallbackBest = pickBestCandidate(fallbackCandidates);
-  if (fallbackBest) {
-    fallbackBest.sourceUrl = cleanSourceUrl(fallbackBest.sourceUrl) || cleanSourceUrl(normalizedUrl);
-    return fallbackBest;
+  // ניסיון חוזר אחד לישיר רק בכשל רשת חולף, בלי לעכב כשיש תוצאה חלקית
+  if (!best && directOutcome.networkError && Date.now() - startedAt < 12000) {
+    try {
+      const retry = await tryDirectMain(normalizedUrl);
+      if (retry.payload) best = retry.payload;
+      else directOutcome = retry;
+    } catch { /* ממשיכים למסלולים הנוספים */ }
+    if (best && scoreExtractedRecipe(best) >= 55) {
+      best.sourceUrl = cleanSourceUrl(best.sourceUrl) || cleanSourceUrl(normalizedUrl);
+      return best;
+    }
   }
 
-  if (direct.blocked) {
+  // מסלולים נוספים במקביל: פורמטים ציבוריים של אותו אתר, ארכיון,
+  // פרוקסי וקוראים חיצוניים — כולם עם אותו ניקוי, הראשון הטוב מנצח.
+  // כשיש תוצאה חלקית, מחכים להם לכל היותר 6 שניות ואז מחזירים אותה.
+  const fallbackRace = firstGoodCandidate([
+    tryDirectHtmlVariants(normalizedUrl),
+    trySitemapLookup(normalizedUrl),
+    tryWaybackMachine(normalizedUrl),
+    tryProxyAndCloudReaders(normalizedUrl),
+  ]).catch(() => null);
+  const fallbackBest = best
+    ? await Promise.race([
+        fallbackRace,
+        new Promise<null>((r) => setTimeout(() => r(null), 6000)),
+      ])
+    : await fallbackRace;
+
+  const winner = pickBestCandidate([best, fallbackBest]);
+  if (winner) {
+    winner.sourceUrl = cleanSourceUrl(winner.sourceUrl) || cleanSourceUrl(normalizedUrl);
+    return winner;
+  }
+
+  if (directOutcome.blocked) {
     throw new RecipeFetchError(
       'blocked',
-      'האתר חוסם גישה אוטומטית, וגם מסלולי הגיבוי לא הצליחו לחלץ ממנו מתכון. אפשר להעתיק את המתכון מהדף ולהדביק בלשונית "הדבק טקסט / בלוג", או לצלם את המתכון ולהעלות תמונה.'
+      'לא הצלחנו למצוא את המתכון בקישור הזה, גם בדרכים נוספות. אפשר להעתיק את המתכון מהדף ולהדביק בלשונית "הדבק טקסט מבלוג", או לצלם את המתכון ולהעלות תמונה.'
     );
   }
-  if (!direct.networkError) {
+  if (!directOutcome.networkError) {
     throw new RecipeFetchError(
       'not_found',
-      'לא נמצא מתכון בעמוד הזה. ודא שהקישור מוביל לדף מתכון, או הדבק את הטקסט בלשונית "הדבק טקסט / בלוג", או צלם את המתכון והעלה תמונה.'
+      'לא נמצא מתכון בעמוד הזה. ודא שהקישור מוביל לדף מתכון, או הדבק את הטקסט בלשונית "הדבק טקסט מבלוג", או צלם את המתכון והעלה תמונה.'
     );
   }
 
   throw new RecipeFetchError(
     'network',
-    'לא הצלחנו להגיע לאתר — ייתכן שאין חיבור או שהקישור שגוי. בדוק ונסה שוב, או הדבק את הטקסט בלשונית "הדבק טקסט / בלוג", או צלם את המתכון והעלה תמונה.'
+    'לא הצלחנו להגיע לאתר — ייתכן שאין חיבור או שהקישור שגוי. בדוק ונסה שוב, או הדבק את הטקסט בלשונית "הדבק טקסט מבלוג", או צלם את המתכון והעלה תמונה.'
   );
 }

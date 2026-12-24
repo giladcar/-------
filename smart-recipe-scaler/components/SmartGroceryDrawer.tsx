@@ -15,7 +15,7 @@ interface SmartGroceryDrawerProps {
   darkMode: boolean;
   recipes: SavedGroceryRecipe[];
   onRemoveRecipe: (id: string) => void;
-  onClearAllRecipes: () => void;
+  onClearAllRecipes: (onConfirmed?: () => void) => void;
   currentRecipeTitle?: string;
   currentRecipeIngredientCount?: number;
   onAddCurrentRecipe?: () => void;
@@ -116,6 +116,16 @@ export default function SmartGroceryDrawer({
     return searchTerm.split(/\s+/).every((word) => haystack.includes(word));
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      // אם חלונית אישור פתוחה מעל הקניות, Escape סוגר רק אותה
+      if (e.key === 'Escape' && !document.querySelector('.layer-confirm')) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const toggleCheck = (key: string) => {
@@ -191,7 +201,7 @@ export default function SmartGroceryDrawer({
   return (
     <div
       dir="rtl"
-      className="fixed inset-0 z-[60] bg-black/60 flex items-end sm:items-center justify-center p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:p-4"
+      className="layer-grocery fixed inset-0 bg-black/65 flex items-end sm:items-center justify-center p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:p-4"
       onClick={onClose}
     >
       <div
@@ -238,7 +248,7 @@ export default function SmartGroceryDrawer({
           </button>
         </div>
 
-        <div className="p-4 overflow-y-auto space-y-4 flex-1">
+        <div className="p-3 sm:p-4 overflow-y-auto modal-scroll space-y-3 sm:space-y-4 flex-1">
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold opacity-80">מתכונים מאוחדים ברשימה:</span>
@@ -246,13 +256,14 @@ export default function SmartGroceryDrawer({
                 <button
                   type="button"
                   onClick={() => {
-                    onClearAllRecipes();
-                    setManualItems([]);
-                    setCheckedKeys({});
-                    setHiddenKeys({});
-                    setOverrides({});
+                    onClearAllRecipes(() => {
+                      setManualItems([]);
+                      setCheckedKeys({});
+                      setHiddenKeys({});
+                      setOverrides({});
+                    });
                   }}
-                  className="text-xs text-red-500 hover:underline cursor-pointer"
+                  className="min-h-11 px-2 text-xs font-extrabold text-red-700 dark:text-rose-200 hover:underline cursor-pointer"
                 >
                   נקה רשימת קניות
                 </button>
@@ -265,13 +276,14 @@ export default function SmartGroceryDrawer({
                 onClick={onAddCurrentRecipe}
                 className="w-full min-h-11 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold cursor-pointer"
               >
-                🛒 הוסף את מצרכי המתכון לקניות{currentRecipeTitle ? ' — ' + currentRecipeTitle : ''} ({currentRecipeIngredientCount} מצרכים)
+                <span className="block">🛒 הוסף את מצרכי המתכון לקניות ({currentRecipeIngredientCount} מצרכים)</span>
+                {currentRecipeTitle ? <span className="block text-xs font-bold opacity-90 break-words">{currentRecipeTitle}</span> : null}
               </button>
             )}
             {recipes.length === 0 && manualItems.length === 0 ? (
               <div
                 className={
-                  'p-4 rounded-xl border border-dashed text-center text-xs ' +
+                  'p-3 rounded-xl border border-dashed text-center text-xs leading-relaxed ' +
                   (darkMode ? 'border-slate-700 text-slate-400' : 'border-stone-300 text-stone-500')
                 }
               >
@@ -295,7 +307,7 @@ export default function SmartGroceryDrawer({
                     <button
                       type="button"
                       onClick={() => onRemoveRecipe(r.id)}
-                      className="text-red-400 hover:text-red-500 font-bold cursor-pointer"
+                      className="min-w-11 min-h-11 -my-2 rounded-lg text-red-600 dark:text-rose-300 hover:text-red-500 font-black cursor-pointer"
                       title="הסר מתכון מהרשימה"
                     >
                       ✕
@@ -322,15 +334,16 @@ export default function SmartGroceryDrawer({
             </button>
           </form>
 
-          {totalItems > 0 && (
+          {(
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="search"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="🔎 חיפוש ברשימה"
+                placeholder={totalItems > 0 ? "🔎 חיפוש ברשימה" : "🔎 חיפוש יופיע כשיהיו פריטים"}
                 className={inputClass}
               />
+              {totalItems > 0 && (
               <button
                 type="button"
                 onClick={() => setHideChecked((v) => !v)}
@@ -345,6 +358,7 @@ export default function SmartGroceryDrawer({
               >
                 {hideChecked ? 'מציג גם מסומנים' : 'הסתר מסומנים'}
               </button>
+              )}
               {checkedCount > 0 && (
                 <button
                   type="button"
@@ -483,7 +497,7 @@ export default function SmartGroceryDrawer({
                               <button
                                 type="button"
                                 onClick={() => startEditItem(item.key, item.displayText)}
-                                className="w-9 h-9 rounded-lg border text-[11px] cursor-pointer"
+                                className="w-11 h-11 rounded-lg border text-[11px] cursor-pointer"
                                 title="עריכת כמות"
                                 aria-label={'עריכת ' + item.name}
                               >
@@ -492,7 +506,7 @@ export default function SmartGroceryDrawer({
                               <button
                                 type="button"
                                 onClick={() => handleDeleteItem(item.key)}
-                                className="w-9 h-9 rounded-lg border border-red-300 text-red-500 text-[11px] font-bold cursor-pointer"
+                                className="w-11 h-11 rounded-lg border border-red-300 text-red-600 dark:text-rose-300 text-[11px] font-bold cursor-pointer"
                                 title="מחיקת פריט מהרשימה"
                                 aria-label={'מחיקת ' + item.name}
                               >
@@ -531,9 +545,9 @@ export default function SmartGroceryDrawer({
             disabled={remainingCount === 0}
             onClick={handleCopy}
             className={
-              'min-h-11 px-4 py-2 rounded-xl text-xs font-bold border disabled:opacity-40 cursor-pointer ' +
+              'min-h-11 px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer ' +
               (darkMode
-                ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-200'
+                ? 'bg-slate-800 border-slate-500 hover:bg-slate-700 text-slate-100'
                 : 'bg-white border-stone-300 hover:bg-stone-100 text-stone-800')
             }
           >
@@ -544,7 +558,7 @@ export default function SmartGroceryDrawer({
             type="button"
             disabled={remainingCount === 0}
             onClick={handleSendWhatsApp}
-            className="min-h-11 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+            className="min-h-11 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
           >
             שלח רשימת קניות ל-WhatsApp
           </button>
